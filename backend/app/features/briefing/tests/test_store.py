@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from backend.app.features.briefing.store import SourceView, SqlBriefingStore
+from backend.app.features.briefing.store import ConcernView, SourceView, SqlBriefingStore
 from backend.app.features.briefing.tests.fakes import DAY, FOCUS, REPORT, STANDUP, briefing, inputs
 from backend.app.features.runs.repo import RunStore
 
@@ -34,6 +34,8 @@ async def test_briefing_is_read_back_as_saved(db_sessionmaker: Sessions) -> None
         ("Finish the report", "suggested", [SourceView("task", "t1", "Write report")]),
     ]
     assert view.blocks[0].task.title == "Write report"
+    # Reviewers number blocks as the planner wrote them, so a concern needs that number.
+    assert [b.position for b in view.blocks] == [1, 0]
     assert [b.starts_at for b in view.blocks] == [  # in order of time
         datetime(2026, 12, 14, 10, 0, tzinfo=UTC),
         datetime(2026, 12, 14, 15, 0, tzinfo=UTC),
@@ -64,3 +66,44 @@ async def test_latest_is_the_newest_published(db_sessionmaker: Sessions) -> None
         await store.save(run_id, briefing(date=day), inputs(), status)  # type: ignore[arg-type]
     view = await store.latest()
     assert view is not None and view.briefing_date == DAY + timedelta(days=1)
+
+
+async def test_concerns_are_kept_with_a_held_briefing(db_sessionmaker: Sessions) -> None:
+    """Spec 009, check 1."""
+    store, run_id = SqlBriefingStore(db_sessionmaker), await _new_run(db_sessionmaker)
+    concerns = ["unsupported_claim:item:1", "reviewer_failed:critic"]
+    await store.save(run_id, briefing(), inputs(), "needs_review", concerns)
+    view = await store.for_date(DAY)
+    assert view is not None
+    assert view.concerns == [
+        ConcernView("unsupported_claim", "item:1"),
+        ConcernView("reviewer_failed", "critic"),
+    ]
+    await store.save(await _new_run(db_sessionmaker), briefing(), inputs())
+    view = await store.for_date(DAY)
+    assert view is not None and view.concerns == []
+
+
+async def test_a_held_briefing_is_decided_once(db_sessionmaker: Sessions) -> None:
+    """Spec 009, checks 2 to 4."""
+    store, run_id = SqlBriefingStore(db_sessionmaker), await _new_run(db_sessionmaker)
+    await store.save(run_id, briefing(), inputs(), "needs_review")
+    assert await store.review(run_id, "published") == "done"
+    assert await store.review(run_id, "published") == "done"
+    assert await store.review(run_id, "discarded") == "already_decided"
+    view = await store.for_date(DAY)
+    assert view is not None and view.status == "published"
+
+
+async def test_only_a_held_briefing_of_that_run_can_be_decided(db_sessionmaker: Sessions) -> None:
+    store, first = SqlBriefingStore(db_sessionmaker), await _new_run(db_sessionmaker)
+    assert await store.review(first, "published") == "not_held"
+    await store.save(first, briefing(), inputs(), "needs_review")
+    second = await _new_run(db_sessionmaker)
+    await store.save(second, briefing(), inputs(), "needs_review")
+    assert await store.review(first, "published") == "not_held"  # its text is gone
+    view = await store.for_date(DAY)
+    assert view is not None and (view.run_id, view.status) == (second, "needs_review")
+    third = await _new_run(db_sessionmaker)
+    await store.save(third, briefing(), inputs())
+    assert await store.review(third, "discarded") == "not_held"  # published without a hold

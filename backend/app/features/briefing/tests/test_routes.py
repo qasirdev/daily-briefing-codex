@@ -1,5 +1,6 @@
 """The day's briefing over HTTP (spec 006, check 4)."""
 
+import uuid
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -53,3 +54,27 @@ async def test_a_day_without_one(db_sessionmaker: Sessions) -> None:
     assert (view["briefing"], view["run"], view["tz"]) == (None, None, TZ)
     assert view["day"] in {before.date().isoformat(), datetime.now(ZoneInfo(TZ)).date().isoformat()}
     assert before < datetime.fromisoformat(view["next_run"]) < before + timedelta(days=4)
+
+
+async def test_the_owner_decides_about_a_held_briefing(db_sessionmaker: Sessions) -> None:
+    """Spec 009, checks 1 to 4."""
+    run_id = await RunStore(db_sessionmaker).create_run(DAY, "v")
+    await SqlBriefingStore(db_sessionmaker).save(
+        run_id, briefing(), inputs(), "needs_review", ["wrong_label:item:0"]
+    )
+    path = f"/api/briefing/{run_id}/review"
+    with browser(web_app(db_sessionmaker)) as client:
+
+        def shown() -> dict[str, object]:
+            view = client.get("/api/briefing", params={"day": DAY.isoformat()}).json()
+            return dict(view["briefing"])
+
+        assert shown()["concerns"] == [{"category": "wrong_label", "entry": "item:0"}]
+        assert client.post(path, json={"decision": "maybe"}).status_code == 422
+        for _ in range(2):
+            assert client.post(path, json={"decision": "publish"}).status_code == 204
+        refused = client.post(path, json={"decision": "discard"})
+        assert (refused.status_code, refused.json()) == (409, {"error": "already_decided"})
+        assert shown()["status"] == "published"
+        unknown = f"/api/briefing/{uuid.uuid4()}/review"
+        assert client.post(unknown, json={"decision": "publish"}).status_code == 404

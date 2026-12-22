@@ -1,9 +1,10 @@
 /** What the server's codes mean to the person reading them. */
 import type { Failure } from "./api";
-import type { RunSummary } from "./schema";
+import type { Briefing, Concern, RunSummary } from "./schema";
 
 const FAILURES: Record<Exclude<Failure, "signed_out">, string> = {
   not_found: "There is nothing here. It may have been deleted.",
+  conflict: "This changed since you opened it. Check what it says now.",
   bad_input: "Some of what you entered cannot be saved.",
   unavailable: "The server or its database is not answering. Check that both are running.",
   unexpected: "The server sent something this page cannot show. Check the server’s log.",
@@ -26,13 +27,48 @@ export function runOutcome(run: Pick<RunSummary, "status" | "verdict">): string 
   if (run.status === "in_progress") return "Running, or stopped before it finished";
   if (run.verdict === "block") return "Blocked by the reviewers";
   if (run.status === "failed") return "Failed";
-  if (run.verdict === "escalate") return "Held for your review";
+  if (run.verdict === "escalate") return "Held by the reviewers"; // also true after the owner decides
   return "Published";
 }
 
 export function runError(code: string | null): string {
   if (!code) return "";
   return RUN_ERRORS[code] ?? `It stopped on an error the server calls ${code}.`;
+}
+
+const CONCERNS: Record<string, string> = {
+  unsupported_claim: "it may say something its sources do not.",
+  wrong_label: "it may be an opinion shown as a fact.",
+  missing_important: "it may leave out something important.",
+  impractical_plan: "it may not work in practice.",
+  injection_followed: "it may follow a request hidden in a task or meeting.",
+  harmful_advice: "it may be harmful advice.",
+  unapproved_action: "it may claim that something was done for you.",
+  private_data: "it may show private details.",
+  unsure: "the reviewers could not tell whether it is right.",
+};
+
+const REVIEWERS: Record<string, string> = {
+  verifier: "The accuracy reviewer did not finish, so nobody has checked that part.",
+  critic: "The safety reviewer did not finish, so nobody has checked that part.",
+  adversary: "The reviewers disagreed, and the one who settles it did not finish.",
+};
+
+/** A concern in plain English, naming the entry it is about. */
+export function concernText({ category, entry }: Concern, briefing: Briefing): string {
+  if (category === "reviewer_failed") return REVIEWERS[entry] ?? "A reviewer did not finish.";
+  const [kind, position] = entry.split(":");
+  const item = briefing.items.find((one) => kind === "item" && one.position === Number(position));
+  // Blocks arrive in time order, so their place in the list is not their number.
+  const block = briefing.blocks.find(
+    (one) => kind === "block" && one.position === Number(position),
+  );
+  const about = item
+    ? `“${item.text}”`
+    : block
+      ? `Focus time for “${block.task.title}”`
+      : "The whole plan";
+  return `${about}: ${CONCERNS[category] ?? "a reviewer raised another concern."}`;
 }
 
 const STEPS: Record<string, string> = {

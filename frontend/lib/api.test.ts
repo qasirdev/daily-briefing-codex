@@ -11,6 +11,7 @@ test("a reply that does not match the schema is refused", async () => {
 test.each([
   [401, "signed_out"],
   [404, "not_found"],
+  [409, "conflict"],
   [503, "unavailable"],
   [500, "unexpected"],
 ])("status %i means %s", async (status, failure) => {

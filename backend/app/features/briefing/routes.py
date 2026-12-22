@@ -1,15 +1,18 @@
-"""The day's briefing for the dashboard (spec 006)."""
+"""The day's briefing for the dashboard (specs 006 and 009)."""
 
+import uuid
 from datetime import UTC, date, datetime
+from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from backend.app.features.briefing.store import BriefingView, SqlBriefingStore
 from backend.app.features.config.settings import Settings
 from backend.app.features.runs.repo import RunStore, RunSummary
 from backend.app.features.schedule.schedule import next_run_at
+from backend.app.features.web.auth import changes
 
 router = APIRouter(prefix="/api/briefing")
 
@@ -20,6 +23,10 @@ class DayView(BaseModel):
     next_run: datetime
     briefing: BriefingView | None
     run: RunSummary | None  # the day's latest run, whatever became of it
+
+
+class ReviewIn(BaseModel):
+    decision: Literal["publish", "discard"]
 
 
 @router.get("")
@@ -34,3 +41,17 @@ async def for_day(request: Request, day: date | None = None) -> DayView:
         briefing=await SqlBriefingStore(request.app.state.sessions).for_date(chosen),
         run=await RunStore(request.app.state.sessions).latest_for(chosen),
     )
+
+
+@router.post("/{run_id}/review", status_code=204, dependencies=changes)
+async def review(request: Request, run_id: uuid.UUID, data: ReviewIn) -> Response:
+    """Names the run, not the day, so it can only be about the text the owner read."""
+    status: Literal["published", "discarded"] = (
+        "published" if data.decision == "publish" else "discarded"
+    )
+    result = await SqlBriefingStore(request.app.state.sessions).review(run_id, status)
+    if result == "not_held":
+        raise HTTPException(404)
+    if result == "already_decided":
+        raise HTTPException(409, result)
+    return Response(status_code=204)

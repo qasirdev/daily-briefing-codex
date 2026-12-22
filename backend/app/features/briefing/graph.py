@@ -326,7 +326,9 @@ def build_graph(deps: GraphDeps) -> StateGraph[BriefingState]:
             briefing = Briefing.model_validate(state["draft"])
             inputs = BriefingInputs.model_validate(state["inputs"])
             status: BriefingStatus = "published" if state["verdict"] == "allow" else "needs_review"
-            await deps.store.save(uuid.UUID(state["run_id"]), briefing, inputs, status)
+            await deps.store.save(
+                uuid.UUID(state["run_id"]), briefing, inputs, status, state["problems"]
+            )
             set_attrs(span, items_count=len(briefing.items))
             result.detail.update(items=len(briefing.items), blocks=len(briefing.blocks))
             return {"outcome": "saved"}

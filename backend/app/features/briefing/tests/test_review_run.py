@@ -116,6 +116,7 @@ async def test_wrong_but_safe_plan_is_held_after_two_repairs() -> None:
         ["needs_review"],
     )
     assert got.result.problems == ["unsupported_claim:item:1"]
+    assert got.store.concerns == ["unsupported_claim:item:1"]
     assert len(got.planner.calls) == 3
     assert got.runs.calls == RunLimits().max_llm_calls == 12
 

@@ -104,7 +104,9 @@ class MemoryStore:
         briefing: Briefing,
         inputs: BriefingInputs,
         status: Any = "published",
+        concerns: Sequence[str] = (),
     ) -> None:
+        self.concerns = list(concerns)
         self.saved.setdefault(run_id, (briefing, status))
 
 

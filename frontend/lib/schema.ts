@@ -20,13 +20,20 @@ const item = z.object({
   sources: z.array(source),
 });
 
-const block = z.object({ starts_at: time, ends_at: time, task: source, text: z.string() });
+const block = z.object({
+  position: z.number(),
+  starts_at: time,
+  ends_at: time,
+  task: source,
+  text: z.string(),
+});
 
 const briefing = z.object({
   run_id: z.guid(),
   created_at: time,
   status: z.enum(["published", "needs_review", "discarded"]),
   degraded: z.boolean(),
+  concerns: z.array(z.object({ category: z.string(), entry: z.string() })),
   items: z.array(item),
   blocks: z.array(block),
 });
@@ -84,6 +91,7 @@ export const taskList = z.array(task);
 
 export type Source = z.infer<typeof source>;
 export type Item = z.infer<typeof item>;
+export type Concern = Briefing["concerns"][number];
 export type Block = z.infer<typeof block>;
 export type Briefing = z.infer<typeof briefing>;
 export type DayView = z.infer<typeof dayView>;

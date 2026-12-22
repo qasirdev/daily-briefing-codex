@@ -3,7 +3,8 @@ import type { ZodType } from "zod";
 
 const TIMEOUT_MS = 10_000;
 
-export type Failure = "signed_out" | "not_found" | "bad_input" | "unavailable" | "unexpected";
+export type Failure =
+  "signed_out" | "not_found" | "conflict" | "bad_input" | "unavailable" | "unexpected";
 
 export class ApiError extends Error {
   constructor(
@@ -17,6 +18,7 @@ export class ApiError extends Error {
 const FAILURES: Record<number, Failure> = {
   401: "signed_out",
   404: "not_found",
+  409: "conflict",
   422: "bad_input",
   502: "unavailable",
   503: "unavailable",

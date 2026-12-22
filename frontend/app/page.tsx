@@ -6,7 +6,8 @@ import { Day } from "@/components/day";
 import { Loading } from "@/components/notice";
 
 function Page() {
-  return <Day day={useSearchParams().get("day")} />;
+  const day = useSearchParams().get("day");
+  return <Day key={day} day={day} />;
 }
 
 export default function TodayPage() {

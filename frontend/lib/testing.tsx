@@ -35,6 +35,7 @@ export const briefing = {
   created_at: "2026-07-14T08:00:12Z",
   status: "published",
   degraded: false,
+  concerns: [] as { category: string; entry: string }[],
   items: [
     {
       position: 0,
@@ -53,6 +54,7 @@ export const briefing = {
   ],
   blocks: [
     {
+      position: 0,
       starts_at: "2026-07-14T09:00:00Z",
       ends_at: "2026-07-14T10:30:00Z",
       task: report,
