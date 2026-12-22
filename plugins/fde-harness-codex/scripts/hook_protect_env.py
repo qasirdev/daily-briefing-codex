@@ -32,9 +32,10 @@ KEYCHAIN_READ = re.compile(  # even where it does not look like a command
 )
 SECRET_PROGRAMS = {"op", "security"}
 # For text that cannot be followed: one of them wherever a command could begin, quotes included.
+# Every part starts at a fixed place, so that a long command cannot make this slow.
 LIKELY_SECRET_PROGRAM = re.compile(
-    r"(?:^|[;&|(){}`'\"!\n]|\b(?:then|do|else|elif|if|while|until|eval|exec|command|sudo|env|time"
-    r"|nohup|xargs)\s)\s*(?:(?:\w+=\S*|sudo|env|command|nohup|xargs|exec|time|-\S+)\s+)*"
+    r"(?:^|[;&|(){}`'\"!\n]|\b(?:then|do|else|elif|if|while|until|eval|exec|execdir|ok|okdir"
+    r"|command|sudo|env|time|nohup|xargs)\s|(?<!\S)(?:\w+=|-)\S*\s)[ \t]*"
     r"(?:[^\s;&|(){}`'\"]*/)?(?:op|security)(?=[\s;&|()`'\"]|$)"
 )
 ANY_SECRET_PROGRAM = re.compile(r"\b(?:op|security)\b")

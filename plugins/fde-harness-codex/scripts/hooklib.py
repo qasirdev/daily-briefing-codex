@@ -55,14 +55,22 @@ def _inside(path: Path, folder: Path) -> bool:
     return path == folder or folder in path.parents
 
 
+def _in_a_repo(path: Path, cwd: Path) -> bool:
+    """Is `path` in the repo of `cwd`, or in the one this session works in?
+
+    The outermost `.git` counts: an agent can create one in a folder further down.
+    """
+    for here in (cwd.resolve(), Path.cwd().resolve()):
+        repos = [p for p in (here, *here.parents) if (p / ".git").exists()]
+        if _inside(path.resolve(), repos[-1] if repos else here):
+            return True
+    return False
+
+
 def _path_outside(cwd: Path) -> str:
-    """PATH without the folders inside the repo of `cwd`, such as an active `.venv/bin`."""
-    here = cwd.resolve()
-    repo = next((p for p in (here, *here.parents) if (p / ".git").exists()), here)
+    """PATH without the folders inside a repo, such as an active `.venv/bin`."""
     entries = os.environ.get("PATH", os.defpath).split(os.pathsep)
-    return os.pathsep.join(
-        e for e in entries if os.path.isabs(e) and not _inside(Path(e).resolve(), repo)
-    )
+    return os.pathsep.join(e for e in entries if os.path.isabs(e) and not _in_a_repo(Path(e), cwd))
 
 
 def default_runner(
@@ -107,7 +115,7 @@ def resolve_tool(name: str, cwd: Path, *, allow_local: bool = True) -> str | Non
                 return str(candidate)
         return shutil.which(name)
     found = shutil.which(name, path=_path_outside(cwd))
-    return None if found and _inside(Path(found).resolve(), cwd.resolve()) else found
+    return None if found and _in_a_repo(Path(found), cwd) else found
 
 
 class InvalidConfig(ValueError):

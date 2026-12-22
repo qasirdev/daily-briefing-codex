@@ -24,13 +24,15 @@ from hook_secret_scan import (  # noqa: E402
 )
 
 MAX_DEPTH = 8
+MAX_LENGTH = 200_000  # a hook that runs out of time blocks nothing
+MAX_WRAPPERS = 20
 # A control token may hold several marks, as in `);` or `<(`.
 MARKS = re.compile(r"[<>]\(|<<<|&>+|[<>][<>&|]*|\(|\)|`|\n|[;&|]+")
 ASSIGNMENT = re.compile(r"^\w+(?:\[[^\]]*\])?\+?=")
 PREFIXES = {*KEYWORDS, "{", "}", "coproc"}
 # Wrappers start the program in their arguments. These options take the next word as a value.
 WRAPPER_VALUES: dict[str, set[str]] = {
-    "arch": {"-d", "-e"},
+    "arch": set(),
     "builtin": set(),
     "caffeinate": {"-t", "-w"},
     "command": set(),
@@ -58,11 +60,11 @@ WRAPPER_VALUES: dict[str, set[str]] = {
     "watch": {"-n", "--interval"},
     "xargs": {
         "-E", "-I", "-J", "-L", "-P", "-R", "-S", "-a", "-d", "-n", "-s", "--arg-file",
-        "--delimiter", "--max-args", "--max-chars", "--max-lines", "--max-procs", "--replace",
+        "--delimiter", "--max-args", "--max-chars", "--max-procs",
     },
-    "xcrun": {"--sdk", "--toolchain"},
+    "xcrun": {"--sdk", "--toolchain", "-sdk", "-toolchain"},
 }  # fmt: skip
-ENV_SPLIT = re.compile(r"^(?:-[a-zA-Z]*S|--split-string=?)(.*)$", re.DOTALL)
+ENV_SPLIT = re.compile(r"^(?:-[a-zA-Z0]*S|--split-string=?)(.*)$", re.DOTALL)
 
 
 class _Commands:
@@ -97,8 +99,11 @@ class _Commands:
             self._next(ends=mark not in {"|", "|&"})
 
     def word(self, word: str) -> None:
-        if all(before in PREFIXES for before in self.words):
-            self.cases = max(0, self.cases + (word == "case") - (word == "esac"))
+        starts = not self.words or (len(self.words) < 4 and set(self.words) <= PREFIXES)
+        if word == "case" and starts:
+            self.cases += 1
+        elif word == "esac" and (starts or (self.words[0] == "case" and self.words[-1] == "in")):
+            self.cases = max(0, self.cases - 1)
         if not self.redirect:
             self.words.append(word)
         elif self.redirect == "<<<":
@@ -116,16 +121,20 @@ class _Commands:
 
     def _close(self) -> None:
         self._next(ends=True)
+        if self.cases:
+            raise ValueError("cannot follow this `case`")
         kind, self.words, self.pipeline, self.cases = self.open.pop()
         if kind == "group":
             self._next(ends=False)  # what follows is a new command, as in `f() { ls; }`
         else:
-            self.words = [*self.words, "$"]
+            self.words.append("$")
 
     def finish(self) -> list[list[str]]:
         while self.open:
             self._close()
         self._next(ends=True)
+        if self.cases:
+            raise ValueError("cannot follow this `case`")
         return self.done
 
 
@@ -146,21 +155,58 @@ def _simple_commands(tokens: list[str]) -> list[list[str]]:
     return commands.finish()
 
 
+def _takes_next(option: str, takes_value: set[str]) -> bool:
+    """Is the word after this option its value? As in `-u me` and `-nu me`, but not `-ume`."""
+    if option in takes_value:
+        return True
+    if option[:2] == "--" or not any(len(name) == 2 for name in takes_value):
+        return False
+    first = next((i for i, ch in enumerate(option) if i and f"-{ch}" in takes_value), None)
+    return first == len(option) - 1
+
+
 def _skip_options(words: list[str], takes_value: set[str]) -> list[str]:
     i = 0
     while i < len(words) and words[i][:1] == "-" and words[i] != "-":
         if words[i] == "--":
             return words[i + 1 :]
-        i += 2 if words[i] in takes_value else 1
+        i += 2 if _takes_next(words[i], takes_value) else 1
     return words[i:]
+
+
+def _split_string(words: list[str]) -> str | None:
+    """The command in `env -S 'command'`, or None. `words` follow the `env`."""
+    i = 0
+    while i < len(words) and (words[i][:1] == "-" or ASSIGNMENT.match(words[i])):
+        split = ENV_SPLIT.match(words[i])
+        if split:
+            return " ".join([split.group(1), *words[i + 1 :]])
+        i += 2 if _takes_next(words[i], WRAPPER_VALUES["env"]) else 1
+    return None
+
+
+def _found(words: list[str]) -> list[list[str]]:
+    """The commands in the `-exec` parts of a `find`."""
+    commands: list[list[str]] = []
+    i = 0
+    while i < len(words):
+        if words[i] in FIND_RUNS:
+            start = i + 1
+            while i < len(words) and words[i] not in {";", "+"}:
+                i += 1
+            commands += _unwrapped(words[start:i])
+        i += 1
+    return commands
 
 
 def _unwrapped(words: list[str]) -> list[list[str]]:
     """The command itself, then every command that it starts through a wrapper."""
     found: list[list[str]] = []
-    while True:
-        while words and (words[0] in PREFIXES or ASSIGNMENT.match(words[0])):
-            words = words[1:]
+    while len(found) < MAX_WRAPPERS:
+        i = 0
+        while i < len(words) and (words[i] in PREFIXES or ASSIGNMENT.match(words[i])):
+            i += 1
+        words = words[i:]
         if words[:1] == ["function"]:
             words = words[2:]
             continue
@@ -169,22 +215,14 @@ def _unwrapped(words: list[str]) -> list[list[str]]:
         found.append(words)
         base, rest = os.path.basename(words[0]), words[1:]
         if base == "find":
-            for i, word in enumerate(rest):
-                if word in FIND_RUNS:
-                    found += _unwrapped(rest[i + 1 :])
-            return found
+            return found + _found(rest)
         if base not in WRAPPER_VALUES:
             return found
         if base == "command" and rest and re.match(r"^-p?[vV]", rest[0]):
             return found  # only asks where it is
-        if base == "env":
-            for i, word in enumerate(rest):
-                split = ENV_SPLIT.match(word)
-                if split:
-                    code = " ".join([split.group(1), *rest[i + 1 :]])
-                    return [*found, ["eval", code]]
-                if word[:1] != "-" and not ASSIGNMENT.match(word):
-                    break
+        code = _split_string(rest) if base == "env" else None
+        if code is not None:
+            return [*found, ["eval", code]]
         words = _skip_options(rest, WRAPPER_VALUES[base])
         if base in {"timeout", "gtimeout"}:
             words = words[1:]
@@ -192,29 +230,47 @@ def _unwrapped(words: list[str]) -> list[list[str]]:
             if words[:1] != ["run"]:
                 return found
             words = _skip_options(words[1:], WRAPPER_VALUES[base])
+    raise ValueError("too many wrappers")
 
 
-def started(command: str, depth: int = 0) -> list[list[str]]:
+def _code_in(words: list[str]) -> list[str]:
+    """The shell code among a command's arguments."""
+    base = os.path.basename(words[0])
+    if base == "eval":
+        return [" ".join(words[2:] if words[1:2] == ["--"] else words[1:])]
+    if base not in SHELLS:
+        return []
+    at = _shell_code_index(words, 0)
+    code = [] if at is None else [words[at]]
+    return code + [str(word) for word in words if isinstance(word, _Input)]
+
+
+def started(command: str) -> list[list[str]]:
     """Every command in the text, as words, with those started inside it."""
-    if depth > MAX_DEPTH:
-        raise ValueError("nested too deeply")
-    tokens = _tokens(command)
+    if len(command) > MAX_LENGTH:
+        raise ValueError("too long")
     found: list[list[str]] = []
-    nested = [body for token in tokens if not _is_control(token) for body in _substitutions(token)]
-    for simple in _simple_commands(tokens):
-        for words in _unwrapped(simple):
-            found.append(words)
-            base = os.path.basename(words[0])
-            if base == "eval":
-                nested.append(" ".join(words[2:] if words[1:2] == ["--"] else words[1:]))
-            elif base in SHELLS:
-                at = _shell_code_index(words, 0)
-                if at is not None:
-                    nested.append(words[at])
-                nested += [str(word) for word in words if isinstance(word, _Input)]
-    for code in nested:
-        found += started(code, depth + 1)
-    return found
+    seen: set[str] = set()
+    codes = [command]
+    for _ in range(MAX_DEPTH):
+        inner: list[str] = []
+        for code in codes:
+            if code in seen:
+                continue
+            seen.add(code)
+            tokens = _tokens(code)
+            for token in tokens:
+                if not _is_control(token):
+                    inner += _substitutions(token)
+            for simple in _simple_commands(tokens):
+                commands = _unwrapped(simple)
+                found += commands
+                for words in commands:
+                    inner += _code_in(words)
+        if not inner:
+            return found
+        codes = inner
+    raise ValueError("nested too deeply")
 
 
 def reads_code(words: list[str]) -> bool:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import time
 from pathlib import Path
 
 import hook_protect_env
@@ -109,6 +110,19 @@ def patch(*lines: str) -> str:
         "uv run --with x op read y",
         "time -p op read x",
         "command -p op read x",
+        "sudo -nu me op read x",
+        "sudo -ume op read x",
+        "xargs --replace op read {}",
+        "xargs --max-lines op read",
+        "xargs -0n1 op read",
+        "env -u HOME -S 'op read x'",
+        "arch -arm64e op read x",
+        "xcrun -sdk macosx security find-identity",
+        "case x in esac; echo $( (op read x) )",
+        "case x in esac; (ls) ; op read x",
+        "case x in a) ls;; esac; (op read x)",
+        "find . -exec ls {} \\; -exec op read {} \\;",
+        "find . -exec find . -exec op read {} \\; \\;",
     ],
 )
 def test_bash_secret_access_is_blocked(command: str) -> None:
@@ -255,6 +269,28 @@ def test_a_bug_in_the_reader_never_lets_a_secret_command_through(
     monkeypatch.setattr(hook_protect_env, "started", broken)
     assert run("Bash", "x y; op read z")[0] == 2
     assert run("Bash", "ls -la") == (0, "")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sudo " * 40_000 + "op read x",
+        "A=1 " * 40_000 + "op read x",
+        "find -exec " * 20_000 + "op read x",
+        "eval " * 40_000 + "op read x",
+        "echo $(a) " * 20_000 + "; op read x",
+        "\n" * 90_000 + "op read x",
+        "case " * 30_000 + "; op read x",
+        "a=" * 60_000 + "'\nop read x",
+        "ls;" * 30_000 + "op read x",
+        "echo x; " * 200_000 + "op read x",
+    ],
+    ids=lambda command: command[:12].strip(),
+)
+def test_a_long_command_is_judged_well_within_the_time_limit(command: str) -> None:
+    begun = time.monotonic()
+    assert run("Bash", command)[0] == 2
+    assert time.monotonic() - begun < 5  # Codex gives the hook 10 seconds
 
 
 def test_deep_nesting_neither_crashes_nor_hides_a_command() -> None:

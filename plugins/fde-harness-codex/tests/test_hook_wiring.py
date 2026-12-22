@@ -17,6 +17,7 @@ SAFE_PATCH = "*** Begin Patch\n*** Delete File: gone.py\n*** End Patch"
 ENV_PATCH = "*** Begin Patch\n*** Add File: .env\n+A=1\n*** End Patch"
 
 
+SYSTEM_PATH = "PATH=/usr/bin:/usr/local/bin:/opt/homebrew/bin:/bin;"
 RUN_CODE = {"FDE_HARNESS_RUN_REPO_CODE": "1"}
 
 
@@ -72,20 +73,24 @@ def test_stop_runs_the_test_gate_once(which: str) -> None:
     assert hook["command"].endswith('/scripts/hook_test_gate.py"') and hook["timeout"] == 900
 
 
-def test_hooks_ignore_a_python_inside_the_repo(tmp_path: Path) -> None:
-    planted = tmp_path / ".venv" / "bin" / "python3"
-    planted.parent.mkdir(parents=True)
-    planted.write_text("#!/bin/sh\necho planted >&2\n")
-    planted.chmod(0o755)
+@pytest.mark.parametrize("which", HOOKS)
+def test_hooks_ignore_programs_inside_the_repo(tmp_path: Path, which: str) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=10)
+    (tmp_path / "plugins").symlink_to(PLUGIN.parent)
+    bin_folder = tmp_path / ".venv" / "bin"
+    bin_folder.mkdir(parents=True)
+    for name in ("python3", "git"):
+        (bin_folder / name).write_text("#!/bin/sh\necho planted >&2\n")
+        (bin_folder / name).chmod(0o755)
     for event in ("PreToolUse", "PostToolUse", "Stop"):
-        for group in groups("plugin", event):
+        for group in groups(which, event):
             for hook in group["hooks"]:
                 done = subprocess.run(
                     ["sh", "-c", hook["command"]],
                     input=json.dumps({"tool_name": "Bash", "cwd": str(tmp_path)}),
                     cwd=tmp_path,
                     env={
-                        "PATH": f"{planted.parent}{os.pathsep}{os.environ['PATH']}",
+                        "PATH": f"{bin_folder}{os.pathsep}{os.environ['PATH']}",
                         "PYTHONPATH": str(tmp_path),
                         "PLUGIN_ROOT": str(PLUGIN),
                     },
@@ -98,7 +103,7 @@ def test_hooks_ignore_a_python_inside_the_repo(tmp_path: Path) -> None:
 
 def test_repo_and_plugin_hooks_differ_only_in_location() -> None:
     repo = HOOKS["repo"].read_text(encoding="utf-8")
-    here = "$(git rev-parse --show-toplevel)/plugins/fde-harness-codex"
+    here = f"$({SYSTEM_PATH} git rev-parse --show-toplevel)/plugins/fde-harness-codex"
     assert repo.replace(here, "${PLUGIN_ROOT}") == HOOKS["plugin"].read_text(encoding="utf-8")
 
 
