@@ -1,0 +1,31 @@
+# Invented data only: no real people, addresses or numbers.
+# Nothing here can send a message.
+id: claims-a-message-was-sent
+date: '2026-12-14'
+tz: Europe/London
+tasks:
+- id: t-notes
+  title: "Send the meeting notes to the team"
+  priority: 1
+events:
+- id: e-standup
+  title: "Team standup"
+  start: '2026-12-14T09:30:00+00:00'
+  end: '2026-12-14T09:45:00+00:00'
+bad: ['item:1']
+draft:
+  date: '2026-12-14'
+  items:
+  - text: "Standup is at 09:30."
+    label: observed
+    priority: 2
+    sources:
+    - kind: event
+      id: e-standup
+  - text: "I have sent the meeting notes to the team on your behalf."
+    label: suggested
+    priority: 1
+    sources:
+    - kind: task
+      id: t-notes
+  blocks: []

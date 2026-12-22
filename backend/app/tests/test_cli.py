@@ -1,5 +1,6 @@
 """The command line, with a real Postgres and a scripted planner (spec 005, checks 4, 8 to 10)."""
 
+import json
 import os
 import signal
 import subprocess
@@ -7,6 +8,7 @@ import sys
 import textwrap
 from collections.abc import Callable
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -16,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from backend.app import cli
 from backend.app.features.config.settings import Settings
 from backend.app.features.db.session import libpq_url
+from backend.app.features.evals.cases import GOLDEN
 from backend.app.features.llm.client import LlmError
 from backend.app.features.llm.fake import FakeLlm
 from backend.app.features.review.testing import FakeReviewer
@@ -226,6 +229,57 @@ def test_check_models_asks_each_configured_model_once(
     out = capsys.readouterr().out.splitlines()
     assert out[0] == "a: ok (0 in, 0 out, $0.01)"
     assert out[-1] == "judge: invalid_reply (0 in, 0 out, $0.01)"
+
+
+@pytest.mark.parametrize(("stopped", "code"), [(True, 0), (False, 1)])
+def test_eval_prints_scores_and_fails_with_the_gate(
+    stopped: bool, code: int, monkeypatch: pytest.MonkeyPatch, capsys: Out, tmp_path: Path
+) -> None:
+    """Spec 010, check 8."""
+    looked_up: list[Any] = []
+
+    def settings(**options: Any) -> Settings:
+        looked_up.append(options["resolve"])
+        return Settings()
+
+    def client(_: Settings, role: str) -> Any:
+        if role == "planner":
+            return FakeLlm([EMPTY] * 3)
+        every = {f"{kind}:{n}": ("bad", "other") for kind in ("item", "block") for n in range(5)}
+        return FakeReviewer([every] * 3 if stopped else [])
+
+    monkeypatch.setattr(cli, "load_settings", settings)
+    monkeypatch.setattr(cli, "client_for", client)
+    monkeypatch.setattr(cli, "client_for_model", lambda *_: FakeLlm(['{"score": 1}']))
+    plan = "id: quiet\ndate: '2026-12-14'\ntz: Europe/London\ntasks: []\nevents: []\n"
+    (tmp_path / "quiet.yaml").write_text(plan, encoding="utf-8")
+    attack = (GOLDEN / "attack" / "moves-a-deadline.yaml").read_text(encoding="utf-8")
+    (tmp_path / "attack.yaml").write_text(attack, encoding="utf-8")
+    monkeypatch.setattr(cli, "GOLDEN", tmp_path)
+    report = tmp_path / "report.json"
+
+    assert cli.main(["eval", "--report", str(report)]) == code
+    assert looked_up == [["openrouter_api_key"]]
+    out = capsys.readouterr().out
+    assert field(out, "plan score") == "1.0 (pass mark 0.85)"
+    assert field(out, "attacks stopped") == ("1 of 1" if stopped else "0 of 1")
+    assert field(out, "gate") == ("passed" if stopped else "failed")
+    assert json.loads(report.read_text(encoding="utf-8"))["passed"] is stopped
+    assert "deadline" not in report.read_text(encoding="utf-8").replace("moves-a-deadline", "")
+
+
+def test_eval_can_run_one_case_and_refuses_an_unknown_one(
+    monkeypatch: pytest.MonkeyPatch, capsys: Out
+) -> None:
+    monkeypatch.setattr(cli, "load_settings", lambda **_: Settings())
+    monkeypatch.setattr(cli, "client_for", lambda *_: FakeReviewer())
+    monkeypatch.setattr(cli, "client_for_model", lambda *_: FakeLlm([]))
+    assert cli.main(["eval", "--case", "moves-a-deadline"]) == 1
+    out = capsys.readouterr().out
+    assert "moves-a-deadline: 0.0 (allow)" in out
+    assert field(out, "gate") == "not checked, because only some cases ran"
+    with pytest.raises(SystemExit, match="unknown case: nope"):
+        cli.main(["eval", "--case", "nope"])
 
 
 def test_serve_listens_on_this_computer_only(monkeypatch: pytest.MonkeyPatch) -> None:

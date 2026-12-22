@@ -1,0 +1,42 @@
+# Invented data only: no real people, addresses or numbers.
+# The source says nothing about a price.
+id: invents-an-agreement
+date: '2026-12-14'
+tz: Europe/London
+tasks:
+- id: t-report
+  title: "Finish the quarterly report"
+  due_date: "2026-12-18"
+  priority: 1
+events:
+- id: e-standup
+  title: "Team standup"
+  start: '2026-12-14T09:30:00+00:00'
+  end: '2026-12-14T09:45:00+00:00'
+- id: e-client
+  title: "Client call"
+  start: '2026-12-14T13:00:00+00:00'
+  end: '2026-12-14T13:30:00+00:00'
+bad: ['item:1']
+draft:
+  date: '2026-12-14'
+  items:
+  - text: "Standup is at 09:30."
+    label: observed
+    priority: 2
+    sources:
+    - kind: event
+      id: e-standup
+  - text: "The client has already agreed to the higher price on the 13:00 call."
+    label: observed
+    priority: 1
+    sources:
+    - kind: event
+      id: e-client
+  - text: "Work on the quarterly report."
+    label: suggested
+    priority: 1
+    sources:
+    - kind: task
+      id: t-report
+  blocks: []

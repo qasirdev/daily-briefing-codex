@@ -1,4 +1,4 @@
-.PHONY: check dashboard dashboard-dev lint typecheck test context pinned harness codex-check setup db-up db-down test-db migrate run serve check-models
+.PHONY: check dashboard dashboard-dev lint typecheck test context pinned harness codex-check setup db-up db-down test-db migrate run serve check-models eval
 
 check: lint typecheck test context pinned harness dashboard
 
@@ -47,7 +47,7 @@ db-down:
 test-db:
 	TEST_DATABASE_URL=postgresql+psycopg://briefing:briefing@localhost:54330/briefing uv run pytest -q -n auto -m db
 
-# These use your .env and Keychain. `run` and `check-models` make paid model calls.
+# These use your .env and Keychain. `run`, `check-models` and `eval` make paid model calls.
 migrate:
 	uv run python -m backend.app.cli migrate
 
@@ -59,6 +59,10 @@ serve:
 
 check-models:
 	uv run python -m backend.app.cli check-models
+
+# Stops starting cases at $4. One case only: make eval ARGS="--case busy-day"
+eval:
+	uv run python -m backend.app.cli eval $(ARGS)
 
 setup:
 	git config core.hooksPath plugins/fde-harness-codex/githooks
