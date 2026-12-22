@@ -51,12 +51,28 @@ def patch_paths(patch: str) -> list[PatchPath]:
     return found
 
 
+def _inside(path: Path, folder: Path) -> bool:
+    return path == folder or folder in path.parents
+
+
+def _path_outside(cwd: Path) -> str:
+    """PATH without the folders inside the repo of `cwd`, such as an active `.venv/bin`."""
+    here = cwd.resolve()
+    repo = next((p for p in (here, *here.parents) if (p / ".git").exists()), here)
+    entries = os.environ.get("PATH", os.defpath).split(os.pathsep)
+    return os.pathsep.join(
+        e for e in entries if os.path.isabs(e) and not _inside(Path(e).resolve(), repo)
+    )
+
+
 def default_runner(
     argv: Sequence[str], cwd: Path, timeout: float
 ) -> subprocess.CompletedProcess[str]:
+    path = os.environ.get("PATH", os.defpath) if may_run_repo_code() else _path_outside(cwd)
     return subprocess.run(
         list(argv),
         cwd=cwd,
+        env={**os.environ, "PATH": path},
         capture_output=True,
         encoding="utf-8",
         errors="replace",  # a tool may print anything
@@ -89,10 +105,9 @@ def resolve_tool(name: str, cwd: Path, *, allow_local: bool = True) -> str | Non
             candidate = cwd / rel
             if candidate.is_file():
                 return str(candidate)
-    found = shutil.which(name)
-    if found and not allow_local and cwd.resolve() in Path(found).absolute().parents:
-        return None
-    return found
+        return shutil.which(name)
+    found = shutil.which(name, path=_path_outside(cwd))
+    return None if found and _inside(Path(found).resolve(), cwd.resolve()) else found
 
 
 class InvalidConfig(ValueError):

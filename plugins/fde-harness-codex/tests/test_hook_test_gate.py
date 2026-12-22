@@ -230,6 +230,7 @@ def test_repo_code_is_not_run_unless_the_person_allows_it(
     runner = make_runner(root=tmp_path)
     code, err = run(tmp_path, runner)
     assert (code, err) == (0, SWITCHED_OFF + "\n")
+    assert runner.calls == []  # even `git status` can start a program named in the git config
     assert all(call[0][0] == "git" for call in runner.calls)  # not even `make -n`
 
 

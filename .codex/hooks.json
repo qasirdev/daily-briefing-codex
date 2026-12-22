@@ -6,13 +6,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$(git rev-parse --show-toplevel)/plugins/fde-harness-codex/scripts/hook_secret_scan.py\"",
+            "command": "\"$(PATH=/usr/bin:/usr/local/bin:/opt/homebrew/bin:/bin; command -v python3)\" -I \"$(git rev-parse --show-toplevel)/plugins/fde-harness-codex/scripts/hook_secret_scan.py\"",
             "timeout": 60,
             "statusMessage": "Checking commit safety"
           },
           {
             "type": "command",
-            "command": "python3 \"$(git rev-parse --show-toplevel)/plugins/fde-harness-codex/scripts/hook_protect_env.py\"",
+            "command": "\"$(PATH=/usr/bin:/usr/local/bin:/opt/homebrew/bin:/bin; command -v python3)\" -I \"$(git rev-parse --show-toplevel)/plugins/fde-harness-codex/scripts/hook_protect_env.py\"",
             "timeout": 10,
             "statusMessage": "Checking for secret access"
           }
@@ -23,7 +23,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$(git rev-parse --show-toplevel)/plugins/fde-harness-codex/scripts/hook_protect_env.py\"",
+            "command": "\"$(PATH=/usr/bin:/usr/local/bin:/opt/homebrew/bin:/bin; command -v python3)\" -I \"$(git rev-parse --show-toplevel)/plugins/fde-harness-codex/scripts/hook_protect_env.py\"",
             "timeout": 10,
             "statusMessage": "Checking for secret access"
           }
@@ -36,7 +36,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$(git rev-parse --show-toplevel)/plugins/fde-harness-codex/scripts/hook_format_on_edit.py\"",
+            "command": "\"$(PATH=/usr/bin:/usr/local/bin:/opt/homebrew/bin:/bin; command -v python3)\" -I \"$(git rev-parse --show-toplevel)/plugins/fde-harness-codex/scripts/hook_format_on_edit.py\"",
             "timeout": 70,
             "statusMessage": "Formatting changed files"
           }
@@ -48,7 +48,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$(git rev-parse --show-toplevel)/plugins/fde-harness-codex/scripts/hook_test_gate.py\"",
+            "command": "\"$(PATH=/usr/bin:/usr/local/bin:/opt/homebrew/bin:/bin; command -v python3)\" -I \"$(git rev-parse --show-toplevel)/plugins/fde-harness-codex/scripts/hook_test_gate.py\"",
             "timeout": 900,
             "statusMessage": "Running project checks"
           }

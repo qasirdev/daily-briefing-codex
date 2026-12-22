@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 
+import hook_protect_env
 import pytest
 from hook_protect_env import is_secret_store_command, main, names_env_file
 
@@ -62,6 +63,52 @@ def patch(*lines: str) -> str:
         "security -i",
         "'security' find-generic-password -s x",
         "security find-identity",
+        # Text that looks unbalanced until quotes, comments and heredocs are followed.
+        "sed 's/`//' notes.md; op read x",
+        "# don't print it\nop read x",
+        "ls # it's here\nop read x",
+        "cat <<EOF\nit's\nEOF\nop read x",
+        'echo hi # "\nop read x',
+        "cat <<EOF\n$(op read x)\nEOF",
+        "echo $(case a in a) op read x;; esac)",
+        "diff <(op read a) <(op read b)",
+        "cat <(op read x)",
+        "source <(op read x)",
+        "ls > >(op read x)",
+        "echo $(date) && op read x",
+        "case $x in a) op read x;; esac",
+        # Shells that read code.
+        "bash -ce 'op read x'",
+        "bash -euo pipefail -c 'op read x'",
+        "bash -c -- 'op read x'",
+        "eval -- 'op read x'",
+        "eval op read x",
+        "bash <<< 'op read x'",
+        "bash <<EOF\nls\nop read x\nEOF",
+        "echo 'op read x' | sh",
+        "function f { op read x; }; f",
+        "f() { op read x; }; f",
+        "coproc op read x",
+        "A[0]=1 op read x",
+        "A=(op) op read x",
+        # Programs that start the program they are given.
+        "env -S 'op read x'",
+        "env -u HOME op read x",
+        "gtimeout 5 op read x",
+        "timeout -k 5 --signal=KILL 9 op read x",
+        "setsid op read x",
+        "doas -u me op read x",
+        "arch -arm64 op read x",
+        "xcrun security find-identity",
+        "exec -a name op read x",
+        "find . -name x -exec op read {} ;",
+        "xargs -n 1 -I{} op read {}",
+        "nice -n 5 op read x",
+        "sudo --user me op read x",
+        "sudo --user=me -- op read x",
+        "uv run --with x op read y",
+        "time -p op read x",
+        "command -p op read x",
     ],
 )
 def test_bash_secret_access_is_blocked(command: str) -> None:
@@ -88,6 +135,31 @@ def test_bash_secret_access_is_blocked(command: str) -> None:
         "ls > op",
         "cat op.txt",
         "make check",
+        "command -v op",
+        "command -v security >/dev/null && echo yes",
+        "command -V op",
+        "find . -name op",
+        "find . -name security -type d",
+        "find . -name op -exec ls {} ;",
+        "nice -n 5 ls security",
+        "time -p ls op",
+        "xargs -n1 echo op",
+        "xargs -I{} grep op {}",
+        "env -u op ls",
+        "cat <<EOF > notes.md\nsecurity is important\nop too\nEOF",
+        "case $x in\nsecurity) ls;;\nop|security) ls;;\nesac",
+        "grep $(cat name) op notes.txt",
+        "grep `cat name` op notes.txt",
+        "diff <(ls) op",
+        "ls # op read x",
+        "grep '$(' x",
+        "grep '`' x",
+        'echo "a ` b"',
+        "echo $(case a in a) echo b;; esac)",
+        "bash check.sh op",
+        "ls 2> op security",
+        "uv run pytest -k op",
+        "git log --grep 'security ' -- op",
     ],
 )
 def test_other_bash_is_allowed(command: str) -> None:
@@ -157,6 +229,9 @@ def test_helpers() -> None:
         "grep --file=link.txt x",
         "cat sub/../link.txt; ls",
         "cat link.txt # it's here",
+        "# don't\ncat link.txt # isn't",
+        "grep '`' link.txt",
+        'echo "a ` b"; cat link.txt',
     ],
 )
 def test_bash_symlink_to_env_is_blocked(tmp_path: Path, command: str) -> None:
@@ -169,3 +244,18 @@ def test_bash_symlink_to_env_is_blocked(tmp_path: Path, command: str) -> None:
 def test_other_symlinks_and_odd_words_are_allowed(tmp_path: Path) -> None:
     (tmp_path / "link.txt").symlink_to(tmp_path / ".env.example")
     assert run("Bash", "cat link.txt " + "x" * 5000 + " 'a\nb'", tmp_path) == (0, "")
+
+
+def test_a_bug_in_the_reader_never_lets_a_secret_command_through(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(_: str) -> list[list[str]]:
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(hook_protect_env, "started", broken)
+    assert run("Bash", "x y; op read z")[0] == 2
+    assert run("Bash", "ls -la") == (0, "")
+
+
+def test_deep_nesting_neither_crashes_nor_hides_a_command() -> None:
+    assert run("Bash", "$(" * 3000 + "op read x" + ")" * 3000)[0] == 2

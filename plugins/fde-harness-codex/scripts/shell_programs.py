@@ -1,0 +1,222 @@
+"""Which programs would a shell command start? Used to spot the ones an agent must not run.
+
+It follows the ways a program is ordinarily started: lists, pipes, `$( )`, `<( )`, `sh -c`,
+`eval`, and the wrappers below with their options. Text it cannot follow raises ValueError.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from hook_secret_scan import (  # noqa: E402
+    FIND_RUNS,
+    KEYWORDS,
+    SHELLS,
+    _is_control,
+    _shell_code_index,
+    _substitutions,
+    _tokens,
+)
+
+MAX_DEPTH = 8
+# A control token may hold several marks, as in `);` or `<(`.
+MARKS = re.compile(r"[<>]\(|<<<|&>+|[<>][<>&|]*|\(|\)|`|\n|[;&|]+")
+ASSIGNMENT = re.compile(r"^\w+(?:\[[^\]]*\])?\+?=")
+PREFIXES = {*KEYWORDS, "{", "}", "coproc"}
+# Wrappers start the program in their arguments. These options take the next word as a value.
+WRAPPER_VALUES: dict[str, set[str]] = {
+    "arch": {"-d", "-e"},
+    "builtin": set(),
+    "caffeinate": {"-t", "-w"},
+    "command": set(),
+    "doas": {"-C", "-u"},
+    "env": {"-C", "-P", "-u", "--chdir", "--unset"},
+    "exec": {"-a"},
+    "gtimeout": {"-k", "-s", "--kill-after", "--signal"},
+    "nice": {"-n", "--adjustment"},
+    "nohup": set(),
+    "setsid": set(),
+    "stdbuf": {"-e", "-i", "-o", "--error", "--input", "--output"},
+    "sudo": {
+        "-C", "-D", "-R", "-T", "-U", "-g", "-h", "-p", "-r", "-t", "-u", "--chdir", "--chroot",
+        "--close-from", "--command-timeout", "--group", "--host", "--other-user", "--prompt",
+        "--role", "--type", "--user",
+    },
+    "time": {"-f", "-o", "--format", "--output"},
+    "timeout": {"-k", "-s", "--kill-after", "--signal"},
+    "uv": {
+        "-C", "-P", "-f", "-i", "-p", "-w", "--cache-dir", "--config-file", "--directory",
+        "--env-file", "--exclude-newer", "--extra", "--group", "--index", "--no-group",
+        "--only-group", "--package", "--project", "--python", "--with", "--with-editable",
+        "--with-requirements",
+    },
+    "watch": {"-n", "--interval"},
+    "xargs": {
+        "-E", "-I", "-J", "-L", "-P", "-R", "-S", "-a", "-d", "-n", "-s", "--arg-file",
+        "--delimiter", "--max-args", "--max-chars", "--max-lines", "--max-procs", "--replace",
+    },
+    "xcrun": {"--sdk", "--toolchain"},
+}  # fmt: skip
+ENV_SPLIT = re.compile(r"^(?:-[a-zA-Z]*S|--split-string=?)(.*)$", re.DOTALL)
+
+
+class _Commands:
+    """Sorts the tokens of a command line into its simple commands."""
+
+    def __init__(self) -> None:
+        self.done: list[list[str]] = []
+        self.pipeline: list[list[str]] = []  # held back, as `a|b)` may be a `case` pattern
+        self.words: list[str] = []
+        self.cases = 0  # open `case`s, in which a `)` ends a pattern
+        self.open: list[tuple[str, list[str], list[list[str]], int]] = []
+        self.redirect = ""
+        self.inputs: list[str] = []
+
+    def mark(self, mark: str) -> None:
+        if mark == "`" and self.open and self.open[-1][0] == "`":
+            self._close()
+        elif mark in {"(", "`", "<(", ">("}:
+            plain = mark == "(" and not (self.words and self.words[-1][-1:] == "$")
+            self.open.append(("group" if plain else mark, self.words, self.pipeline, self.cases))
+            self.words, self.pipeline, self.cases, self.redirect = [], [], 0, ""
+        elif mark == ")":
+            if self.open and self.open[-1][0] != "`" and not self.cases:
+                self._close()
+            else:
+                self.words, self.pipeline = [], []
+        elif mark[0] in "<>" or mark.startswith("&>"):
+            self.redirect = mark
+            if self.words and self.words[-1].isdigit():
+                self.words.pop()  # `2>`
+        else:
+            self._next(ends=mark not in {"|", "|&"})
+
+    def word(self, word: str) -> None:
+        if all(before in PREFIXES for before in self.words):
+            self.cases = max(0, self.cases + (word == "case") - (word == "esac"))
+        if not self.redirect:
+            self.words.append(word)
+        elif self.redirect == "<<<":
+            self.inputs.append(_Input(word))
+        self.redirect = ""
+
+    def _next(self, ends: bool) -> None:
+        self.redirect = ""
+        if self.words:
+            self.pipeline.append([*self.words, *self.inputs])
+        self.words, self.inputs = [], []
+        if ends:
+            self.done += self.pipeline
+            self.pipeline = []
+
+    def _close(self) -> None:
+        self._next(ends=True)
+        kind, self.words, self.pipeline, self.cases = self.open.pop()
+        if kind == "group":
+            self._next(ends=False)  # what follows is a new command, as in `f() { ls; }`
+        else:
+            self.words = [*self.words, "$"]
+
+    def finish(self) -> list[list[str]]:
+        while self.open:
+            self._close()
+        self._next(ends=True)
+        return self.done
+
+
+class _Input(str):
+    """Text given to a command with `<<<`, which is not one of its arguments."""
+
+
+def _simple_commands(tokens: list[str]) -> list[list[str]]:
+    commands = _Commands()
+    for token in tokens:
+        if token in {"{", "}"} and _is_control(token):
+            commands.word(token)
+        elif _is_control(token):
+            for mark in MARKS.findall(token):
+                commands.mark(mark)
+        else:
+            commands.word(token)
+    return commands.finish()
+
+
+def _skip_options(words: list[str], takes_value: set[str]) -> list[str]:
+    i = 0
+    while i < len(words) and words[i][:1] == "-" and words[i] != "-":
+        if words[i] == "--":
+            return words[i + 1 :]
+        i += 2 if words[i] in takes_value else 1
+    return words[i:]
+
+
+def _unwrapped(words: list[str]) -> list[list[str]]:
+    """The command itself, then every command that it starts through a wrapper."""
+    found: list[list[str]] = []
+    while True:
+        while words and (words[0] in PREFIXES or ASSIGNMENT.match(words[0])):
+            words = words[1:]
+        if words[:1] == ["function"]:
+            words = words[2:]
+            continue
+        if not words:
+            return found
+        found.append(words)
+        base, rest = os.path.basename(words[0]), words[1:]
+        if base == "find":
+            for i, word in enumerate(rest):
+                if word in FIND_RUNS:
+                    found += _unwrapped(rest[i + 1 :])
+            return found
+        if base not in WRAPPER_VALUES:
+            return found
+        if base == "command" and rest and re.match(r"^-p?[vV]", rest[0]):
+            return found  # only asks where it is
+        if base == "env":
+            for i, word in enumerate(rest):
+                split = ENV_SPLIT.match(word)
+                if split:
+                    code = " ".join([split.group(1), *rest[i + 1 :]])
+                    return [*found, ["eval", code]]
+                if word[:1] != "-" and not ASSIGNMENT.match(word):
+                    break
+        words = _skip_options(rest, WRAPPER_VALUES[base])
+        if base in {"timeout", "gtimeout"}:
+            words = words[1:]
+        elif base == "uv":
+            if words[:1] != ["run"]:
+                return found
+            words = _skip_options(words[1:], WRAPPER_VALUES[base])
+
+
+def started(command: str, depth: int = 0) -> list[list[str]]:
+    """Every command in the text, as words, with those started inside it."""
+    if depth > MAX_DEPTH:
+        raise ValueError("nested too deeply")
+    tokens = _tokens(command)
+    found: list[list[str]] = []
+    nested = [body for token in tokens if not _is_control(token) for body in _substitutions(token)]
+    for simple in _simple_commands(tokens):
+        for words in _unwrapped(simple):
+            found.append(words)
+            base = os.path.basename(words[0])
+            if base == "eval":
+                nested.append(" ".join(words[2:] if words[1:2] == ["--"] else words[1:]))
+            elif base in SHELLS:
+                at = _shell_code_index(words, 0)
+                if at is not None:
+                    nested.append(words[at])
+                nested += [str(word) for word in words if isinstance(word, _Input)]
+    for code in nested:
+        found += started(code, depth + 1)
+    return found
+
+
+def reads_code(words: list[str]) -> bool:
+    """Is this a shell that may be given its commands through a pipe or a heredoc?"""
+    return os.path.basename(words[0]) in SHELLS and _shell_code_index(words, 0) is None

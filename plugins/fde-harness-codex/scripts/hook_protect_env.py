@@ -4,8 +4,9 @@
 A fast, text-level check on Bash commands and on the file paths of a patch. It may over-match
 (a harmless command that merely names `.env`). A word that is a symlink to such a file, seen
 from the session's folder, counts too. Accepted residuals: obfuscated names (`.e''nv`), variables
-and globs (`.e*`); a symlink reached after a `cd`; `op` started by a script or another program. The
-references-only `.env` is the other layer: it holds no secret to leak.
+and globs (`.e*`); a symlink reached after a `cd`; `op` started by a script, or by a program that
+`shell_programs` does not list as a wrapper (`npx`, `docker`, `ssh`, Python). The references-only
+`.env` is the other layer: it holds no secret to leak.
 """
 
 from __future__ import annotations
@@ -14,17 +15,13 @@ import os
 import re
 import shlex
 import sys
-from collections.abc import Iterator
 from pathlib import Path
 from typing import TextIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from hook_secret_scan import KEYWORDS, LAUNCHERS, SHELLS, WRAPPERS  # noqa: E402
 from hooklib import patch_paths, payload_cwd, read_payload, tool_command  # noqa: E402
-from shell_reader import substitution_bodies  # noqa: E402
-
-PASS_ON = {*KEYWORDS, *WRAPPERS, *LAUNCHERS, "{"}  # what follows may be the program
+from shell_programs import reads_code, started  # noqa: E402
 
 BLOCKED = 2
 ALLOWED = 0
@@ -34,10 +31,13 @@ KEYCHAIN_READ = re.compile(  # even where it does not look like a command
     r"|export|find-key|find-certificate)\b"
 )
 SECRET_PROGRAMS = {"op", "security"}
-PUNCTUATION = set("();<>|&")
-ASSIGNMENT = re.compile(r"^\w+\+?=")
-DURATION = re.compile(r"^[\d.]+[smhd]?$")
-MAX_DEPTH = 5
+# For text that cannot be followed: one of them wherever a command could begin, quotes included.
+LIKELY_SECRET_PROGRAM = re.compile(
+    r"(?:^|[;&|(){}`'\"!\n]|\b(?:then|do|else|elif|if|while|until|eval|exec|command|sudo|env|time"
+    r"|nohup|xargs)\s)\s*(?:(?:\w+=\S*|sudo|env|command|nohup|xargs|exec|time|-\S+)\s+)*"
+    r"(?:[^\s;&|(){}`'\"]*/)?(?:op|security)(?=[\s;&|()`'\"]|$)"
+)
+ANY_SECRET_PROGRAM = re.compile(r"\b(?:op|security)\b")
 MESSAGE = (
     "Blocked by standing rule 12: secrets live in the macOS Keychain and `.env` holds only "
     "references; agents never read `.env`/`.envrc` or query the keychain. "
@@ -50,43 +50,23 @@ def names_env_file(text: str) -> bool:
     return any(m.group(0).lower() != ".env.example" for m in ENV_TOKEN.finditer(text))
 
 
-def _programs(command: str, depth: int = 0) -> Iterator[tuple[str, str]]:
-    """Every program the command may start, with the word after it."""
-    if depth > MAX_DEPTH:
-        return
-    for body in substitution_bodies(command):
-        yield from _programs(body, depth + 1)
-    words = [*_split(command.replace("\\\n", "").replace("\n", " ; ")), ""]
-    ready, after_flag, after_redirect, in_shell = True, False, False, False
-    for i, word in enumerate(words[:-1]):
-        if set(word) <= PUNCTUATION:
-            after_redirect = "<" in word or ">" in word
-            if not after_redirect:
-                ready, after_flag, in_shell = True, False, False
-            continue
-        if after_redirect:
-            after_redirect = False
-            continue
-        base, following = os.path.basename(word), words[i + 1]
-        in_shell = in_shell or base in SHELLS
-        if base == "eval" or (in_shell and word[:1] == "-" and word[-1:] == "c"):
-            yield from _programs(following, depth + 1)
-        if not ready:
-            continue
-        if word[:1] == "-":
-            after_flag = True
-        elif not (ASSIGNMENT.match(word) or DURATION.match(word) or base in PASS_ON):
-            yield base, following
-            # A word after a flag may be the flag's value, as in `sudo -u me op`.
-            ready, after_flag = after_flag, False
-
-
 def is_secret_store_command(command: str) -> bool:
     """True for the macOS `security` tool (except its help) and for any `op` invocation."""
-    return KEYCHAIN_READ.search(command) is not None or any(
-        program in SECRET_PROGRAMS and (program, following) != ("security", "help")
-        for program, following in _programs(command)
-    )
+    if KEYCHAIN_READ.search(command):
+        return True
+    try:
+        commands = started(command)
+    except (ValueError, RecursionError):
+        return LIKELY_SECRET_PROGRAM.search(command) is not None
+    except Exception:  # a bug here must not let a secret out
+        return ANY_SECRET_PROGRAM.search(command) is not None
+    names = [(os.path.basename(words[0]), words[1:2]) for words in commands]
+    if any(
+        name in SECRET_PROGRAMS and (name, arg) != ("security", ["help"]) for name, arg in names
+    ):
+        return True
+    # `echo 'op read x' | sh` and `bash <<EOF`: the code is text, somewhere in the command.
+    return any(map(reads_code, commands)) and LIKELY_SECRET_PROGRAM.search(command) is not None
 
 
 def _resolves_to_env(path: str, cwd: Path) -> bool:
@@ -97,19 +77,18 @@ def _resolves_to_env(path: str, cwd: Path) -> bool:
         return False
 
 
-def _split(command: str) -> list[str]:
+def _words(command: str) -> set[str]:
+    """The words of a shell command, also split at `=` so `--file=x` yields `x`."""
+    # Split at every quote too: an apostrophe in a comment would hide the words that follow it.
+    words = re.split(r"[\s;|&<>()\"'`]+", command)
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""
     try:
-        return list(lexer)
+        words += list(lexer)
     except ValueError:  # unbalanced quotes
-        return re.split(r"[\s;|&<>()\"'`]+", command)
-
-
-def _words(command: str) -> list[str]:
-    """The words of a shell command, also split at `=` so `--file=x` yields `x`."""
-    return [part for word in _split(command) for part in (word, *word.split("=")[1:]) if part]
+        pass
+    return {part for word in words for part in (word, *word.split("=")[1:]) if part}
 
 
 def main(stdin: TextIO, err: TextIO) -> int:

@@ -72,6 +72,30 @@ def test_stop_runs_the_test_gate_once(which: str) -> None:
     assert hook["command"].endswith('/scripts/hook_test_gate.py"') and hook["timeout"] == 900
 
 
+def test_hooks_ignore_a_python_inside_the_repo(tmp_path: Path) -> None:
+    planted = tmp_path / ".venv" / "bin" / "python3"
+    planted.parent.mkdir(parents=True)
+    planted.write_text("#!/bin/sh\necho planted >&2\n")
+    planted.chmod(0o755)
+    for event in ("PreToolUse", "PostToolUse", "Stop"):
+        for group in groups("plugin", event):
+            for hook in group["hooks"]:
+                done = subprocess.run(
+                    ["sh", "-c", hook["command"]],
+                    input=json.dumps({"tool_name": "Bash", "cwd": str(tmp_path)}),
+                    cwd=tmp_path,
+                    env={
+                        "PATH": f"{planted.parent}{os.pathsep}{os.environ['PATH']}",
+                        "PYTHONPATH": str(tmp_path),
+                        "PLUGIN_ROOT": str(PLUGIN),
+                    },
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                assert done.returncode == 0 and "planted" not in done.stderr
+
+
 def test_repo_and_plugin_hooks_differ_only_in_location() -> None:
     repo = HOOKS["repo"].read_text(encoding="utf-8")
     here = "$(git rev-parse --show-toplevel)/plugins/fde-harness-codex"

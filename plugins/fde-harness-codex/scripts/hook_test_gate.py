@@ -110,11 +110,11 @@ def main(stdin: TextIO, err: TextIO, runner: Runner = default_runner) -> int:
     payload = read_payload(stdin)
     if payload.get("stop_hook_active") is True:
         return 0
-    root = repo_root(payload_cwd(payload), runner)
-    if root is None or not has_changes(root, runner):
-        return 0
     if not may_run_repo_code():
         err.write(SWITCHED_OFF + "\n")
+        return 0
+    root = repo_root(payload_cwd(payload), runner)
+    if root is None or not has_changes(root, runner):
         return 0
     cwd = root
     try:
