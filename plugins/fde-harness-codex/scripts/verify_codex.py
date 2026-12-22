@@ -24,6 +24,8 @@ from typing import Any
 import tomllib
 
 TIMEOUT = 60
+MARKETPLACE = Path(".agents") / "plugins" / "marketplace.json"
+MANUAL_ONLY = "allow_implicit_invocation: false"
 RULES_FILE = Path(".codex") / "rules" / "default.rules"
 # Sample commands and the decision `default.rules` must give. None: no rule matches.
 RULES: list[tuple[list[str], str | None]] = [
@@ -108,6 +110,12 @@ class Verifier:
 
     def run(self, *args: str, cwd: Path | None = None) -> Any:
         try:
+            return json.loads(self.output(*args, cwd=cwd))
+        except ValueError as exc:
+            raise CodexFailed("did not print JSON") from exc
+
+    def output(self, *args: str, cwd: Path | None = None) -> str:
+        try:
             done = subprocess.run(
                 [str(self.codex), *args],
                 cwd=cwd or self.repo,
@@ -122,10 +130,7 @@ class Verifier:
         if done.returncode != 0:
             detail = (done.stderr.strip().splitlines() or ["no error output"])[0]
             raise CodexFailed(f"exit {done.returncode}: {detail}")
-        try:
-            return json.loads(done.stdout)
-        except ValueError as exc:
-            raise CodexFailed("did not print JSON") from exc
+        return done.stdout
 
     def prompt(self, folder: Path) -> str:
         """Everything a model would be shown for a session started in `folder`."""
@@ -141,6 +146,19 @@ class Verifier:
 
     def shows(self, folder: Path, text: str) -> str | None:
         return None if text in self.prompt(folder) else f"not shown: {text[:60]!r}"
+
+    def installed(self, name: str, version: str) -> str | None:
+        """Install the plugin from this repo's marketplace, as a stranger would."""
+        market = _json(self.repo / MARKETPLACE)["name"]
+        self.output("plugin", "marketplace", "add", str(self.repo))
+        self.output("plugin", "add", f"{name}@{market}")
+        entries = self.run("plugin", "list", "--json")["installed"]
+        found = [(e["name"], e["marketplaceName"], e["version"], e["enabled"]) for e in entries]
+        return None if found == [(name, market, version, True)] else f"got {found}"
+
+    def offers(self, folder: Path, skill: str, want: bool) -> str | None:
+        shown = f"{skill}:" in self.prompt(folder)
+        return None if shown == want else ("not offered" if want else "offered to the model")
 
     def no_login(self) -> str | None:
         return "auth.json was created" if (self.home / ".codex" / "auth.json").exists() else None
@@ -174,7 +192,28 @@ class Verifier:
                 yield f"{here} loads {name}", partial(self.shows, folder, last)
             for name, text in always:
                 yield f"{here} loads {name}", partial(self.shows, folder, text)
+        yield from self.plugin_checks()
         yield "no login is stored", self.no_login
+
+    def plugin_checks(self) -> Iterator[Check]:
+        if not (self.repo / MARKETPLACE).is_file():
+            return
+        empty = self.home / "empty-repo"  # a repo with none of this one's files
+        subprocess.run(["git", "init", "-q", str(empty)], timeout=TIMEOUT, check=True)
+        for entry in _json(self.repo / MARKETPLACE)["plugins"]:
+            name, plugin = entry["name"], self.repo / entry["source"]["path"]
+            version = _json(plugin / ".codex-plugin" / "plugin.json")["version"]
+            yield f"installs plugin {name} {version}", partial(self.installed, name, version)
+            for skill in sorted(plugin.glob("skills/*/SKILL.md")):
+                full = f"{name}:{skill.parent.name}"
+                policy = skill.parent / "agents" / "openai.yaml"
+                manual = policy.is_file() and MANUAL_ONLY in policy.read_text(encoding="utf-8")
+                label = f"keeps skill {full} for a person" if manual else f"offers skill {full}"
+                yield label, partial(self.offers, empty, full, not manual)
+
+
+def _json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _description(skill: Path) -> str:

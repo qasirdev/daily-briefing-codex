@@ -24,7 +24,7 @@ A Codex-native harness for this repo, plus an installable plugin, `fde-harness-c
 8. From a feature folder, `codex debug prompt-input` contains the root rules, that feature's rules, the repo skill and all four agents.
 9. The plugin installs from this repo's marketplace into an empty `CODEX_HOME`, and its hooks work in a repo with no `backend/`, `specs/` or Makefile.
 10. A malformed agent, skill, manifest or hook file fails `make check` with its path in the message.
-11. The merge gate refuses a pull request unless every check is green and the latest review approves its current head commit.
+11. The merge gate refuses a pull request unless every check is green and the latest review, unedited, approves its current head commit against the branch it will merge into.
 12. One small feature (spec 002) goes from spec to merged pull request using only this workflow.
 
 ## Out of scope

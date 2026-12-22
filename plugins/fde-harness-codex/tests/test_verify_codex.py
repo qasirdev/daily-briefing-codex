@@ -26,6 +26,25 @@ if args[:2] == ["execpolicy", "check"]:
     if mode == "wrong-decision" and decision == "forbidden":
         decision = "allow"
     print(json.dumps({{"matchedRules": [], **({{"decision": decision}} if decision else {{}})}}))
+elif args[:3] == ["plugin", "marketplace", "add"]:
+    (home / "market").write_text(args[3])
+elif args[:2] == ["plugin", "add"]:
+    (home / "plugin").write_text(args[2])
+elif args[:2] == ["plugin", "list"]:
+    root = pathlib.Path((home / "market").read_text())
+    name, _, market = (home / "plugin").read_text().partition("@")
+    manifest = json.loads((root / "plugins" / name / ".codex-plugin/plugin.json").read_text())
+    entry = {{"name": name, "marketplaceName": market, "enabled": mode != "plugin-disabled"}}
+    print(json.dumps({{"installed": [{{**entry, "version": manifest["version"]}}]}}))
+elif args[:2] == ["debug", "prompt-input"] and (home / "plugin").is_file():
+    root = pathlib.Path((home / "market").read_text())
+    name = (home / "plugin").read_text().partition("@")[0]
+    skills = sorted(p.parent.name for p in root.glob(f"plugins/{{name}}/skills/*/SKILL.md"))
+    if mode != "setup-is-automatic":
+        skills.remove("setup")
+    if mode == "missing-skill":
+        skills.remove("review")
+    print(json.dumps([{{"text": "\\n".join(f"- {{name}}:{{s}}: does it" for s in skills)}}]))
 elif args[:2] == ["debug", "prompt-input"]:
     folder, text = pathlib.Path.cwd(), ""
     while True:
@@ -95,6 +114,9 @@ def test_passes_when_codex_loads_everything(
         ("nested-alone", "plugins/fde-harness-codex loads skill add-feature"),
         ("logs-in", "no login is stored"),
         ("crash", "rule: "),
+        ("plugin-disabled", "installs plugin fde-harness-codex 0.1.0"),
+        ("missing-skill", "offers skill fde-harness-codex:review"),
+        ("setup-is-automatic", "keeps skill fde-harness-codex:setup for a person"),
     ],
 )
 def test_each_failure_is_named(

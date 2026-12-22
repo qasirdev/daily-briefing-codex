@@ -1,0 +1,3 @@
+# Setup changes the repo, so only a person may start it.
+policy:
+  allow_implicit_invocation: false

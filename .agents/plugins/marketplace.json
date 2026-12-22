@@ -1,0 +1,12 @@
+{
+  "name": "qasirdev-codex-tools",
+  "interface": { "displayName": "qasirdev Codex tools" },
+  "plugins": [
+    {
+      "name": "fde-harness-codex",
+      "source": { "source": "local", "path": "./plugins/fde-harness-codex" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}
