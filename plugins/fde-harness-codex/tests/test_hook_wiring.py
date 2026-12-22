@@ -91,3 +91,23 @@ def test_stop_gate_never_writes_to_stdout(tmp_path: Path, command: str, code: in
         timeout=60,
     )
     assert (done.returncode, done.stdout) == (code, "")
+
+
+def test_repo_stop_command_finds_its_script_from_a_nested_folder(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=10)
+    (tmp_path / "plugins").symlink_to(PLUGIN.parent)
+    nested = tmp_path / "a" / "b"
+    nested.mkdir(parents=True)
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex" / "fde-harness.json").write_text('{"test_command": "ls missing-file"}')
+    [group] = groups("repo", "Stop")
+    done = subprocess.run(
+        ["sh", "-c", group["hooks"][0]["command"]],
+        input=json.dumps({"hook_event_name": "Stop", "cwd": str(nested)}),
+        cwd=nested,
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert (done.returncode, done.stdout) == (2, "") and "missing-file" in done.stderr

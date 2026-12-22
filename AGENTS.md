@@ -23,8 +23,8 @@ briefing that will be built with it (LangGraph agents; not started yet).
   `uv` refuses releases younger than 14 days (standing rule 9).
 - Scripts under `plugins/` use only the standard library and stay Python 3.9 compatible.
 - Hooks exit 0 to allow and 2 to block, with the reason on stderr. They never write to stdout.
-  When a hook cannot do its check: the commit guard blocks, the formatter allows with a note, and
-  the test gate exits 1, which only shows a message.
+  The commit guard blocks a commit it cannot work out. A missing or broken formatter never blocks.
+  A test gate that cannot run exits 1, which only shows a message.
 - Tests sit beside the code they cover. Write the failing test first.
 - GitHub Actions are pinned to a commit SHA, with the version in a comment.
 - One pull request does one thing. Commits carry no tool attribution.

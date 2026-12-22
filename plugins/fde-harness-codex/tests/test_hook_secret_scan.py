@@ -738,7 +738,7 @@ def test_heredoc_edges_still_blocked(cmd: str, hooks: Path, tmp_path: Path) -> N
         'out="$(cd . && git commit -n -m x)"',
         'echo "a `git commit -n` b"',
         'echo "$(echo $(git commit -n))"',
-        "echo 'x $(git commit --no-verify)'",
+        'echo "x $(git commit --no-verify)"',
         'echo "git commit -n -m x" | sh',
         'echo "git commit -n -m x" |& bash',
         'printf %s "git commit -n" | xargs -I{} sh -c {}',

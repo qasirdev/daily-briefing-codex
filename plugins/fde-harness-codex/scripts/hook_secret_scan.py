@@ -42,8 +42,12 @@ SHELLS = {"sh", "bash", "zsh", "dash"}
 INTERPRETERS = {*SHELLS, "ksh", "fish", "busybox", "python", "python3", "perl", "node", "xargs"}
 WRAPPERS = {"sudo", "env", "command", "exec", "nohup", "time"}
 REDIRECT_CHARS = set("<>&|")
+RUNNERS = {
+    "!", "caffeinate", "do", "elif", "else", "find", "if", "nice", "npx", "stdbuf", "then",
+    "timeout", "until", "uv", "watch", "while", "xargs",
+}  # fmt: skip
 COMPOUND = {"if", "then", "elif", "else", "while", "until", "for", "do", "case", "function"}
-SHELL_VALUE_OPTIONS = {"-o", "+o", "-O", "+O"}
+SHELL_VALUE_OPTIONS = {"--rcfile", "--init-file"}
 BUILTINS = {
     "add", "am", "annotate", "apply", "archive", "bisect", "blame", "branch", "bundle",
     "cat-file", "check-attr", "check-ignore", "check-mailmap", "check-ref-format", "checkout",
@@ -62,7 +66,7 @@ BUILTINS = {
     "write-tree",
 }  # fmt: skip
 CONFIG_GET_FLAGS = {"--get", "--get-all", "--get-regexp", "--list", "-l"}
-CONFIG_SHOW_FLAGS = {"--show-origin", "--show-scope"}
+CONFIG_VERBS = {"set", "unset", "edit", "rename-section", "remove-section"}
 CONFIG_WRITE_FLAGS = {
     "--add", "--replace-all", "--unset", "--unset-all", "--rename-section", "--remove-section",
     "--edit", "-e",
@@ -81,13 +85,13 @@ ENV_DANGER = re.compile(
 )
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 HEREDOC_OP = re.compile(
-    r"(?<!<)<<(?!<)(?P<dash>-?)[ \t]*(?:(['\"])(?P<q>[^'\"\n]+)\2|\\(?P<e>[A-Za-z_]\w*))"
+    r"(?<!<)<<(?!<)(?P<dash>-?)[ \t]*"
+    r"(?:(['\"])(?P<q>[^'\"\n]+)\2|\\(?P<e>[A-Za-z_]\w*)|(?P<w>[A-Za-z_]\w*))"
 )
 HEREDOC_PLACEHOLDER = "<<< __HEREDOC__"
 FORWARDS_ARGS = re.compile(r"\$(?:[@*1-9]|\{[@*1-9]\})")
 SECTION_OPS = {"--rename-section", "--remove-section", "rename-section", "remove-section"}
 PROTECTED_SECTIONS = {"alias", "include", "includeif", "core"}
-SHORT_CLUSTER = re.compile(r"^-[A-Za-z]+$")
 COMMIT_VALUE_LETTERS = set("mFCctuS")  # the rest of a `git commit -xyz` cluster is their value
 REPO_TOP = "$(git rev-parse --show-toplevel)"  # quoted, as a whole word
 CLOSES = {ord("("): ")", ord("<"): ")", ord(">"): ")"}  # a backtick closes itself
@@ -111,7 +115,7 @@ class GitCall:
     cd_paths: tuple[str, ...]
     options: tuple[str, ...] = ()
     args: tuple[str, ...] = ()
-    direct: bool = False  # `git` is the command itself, not a word such as a search term
+    direct: bool = False  # git is really started, and is not a word such as a search term
 
 
 OPERATORS = re.compile(r"&&|\|\||\|&|[;\n|&()`]")
@@ -136,6 +140,7 @@ class Moves:
     after_and: bool = False
     after_or: bool = False
     moved: bool = False
+    continued: bool = False  # after `&&`, `||` or `|`, where a new line ends nothing
     # About the current step:
     piped: bool = False
     moving: bool = False
@@ -147,6 +152,9 @@ class Moves:
             self._operator(op)
 
     def _operator(self, op: str) -> None:
+        if op == "\n" and self.continued:
+            return
+        self.continued = op in {"&&", "||", "|", "|&"}
         if op == "(":
             self.depth += 1
         elif op == ")":
@@ -158,7 +166,8 @@ class Moves:
         elif op in {";", "\n", "&"}:
             self.unclear = self.unclear or self.conditional or (op == "&" and self.moved)
             self.after_and = self.after_or = False
-            self.moved = self.moved and self.compound  # a `done &` can still undo the move
+            # Inside a loop or `( )`, a later `done &` or `) &` can still undo the move.
+            self.moved = self.moved and (self.compound or self.depth > 0 or self.in_backticks)
         elif op == "&&":
             self.after_and = True
         else:  # ||
@@ -197,14 +206,24 @@ class Parsed:
 class Quoted(str):
     """A token with quoted or escaped shell punctuation: always a word, never an operator."""
 
+    live: str  # the same text with the `$` and backticks that are plain text blanked out
 
-# Stand-ins (private-use characters) for quoted punctuation while shlex splits the command.
+    def __new__(cls, text: str, live: str | None = None) -> Quoted:
+        word = super().__new__(cls, text)
+        word.live = text if live is None else live
+        return word
+
+
+# Stand-ins (private-use characters) while shlex splits the command: one set for quoted
+# punctuation, one for a `$` or backtick that single quotes or a backslash turn into plain text.
 HIDE = {ord(ch): 0xE000 + n for n, ch in enumerate(PUNCTUATION + "{}")}
-SHOW = {hidden: ch for ch, hidden in HIDE.items()}
+PLAIN = {ord("$"): 0xE100, ord("`"): 0xE101}
+SHOW = {hidden: ch for table in (HIDE, PLAIN) for ch, hidden in table.items()}
+BLANK = {hidden: " " for hidden in PLAIN.values()}
 
 
 def _hide_quoted(command: str) -> str:
-    """Swap punctuation that is quoted or escaped for its stand-in."""
+    """Swap quoted or escaped punctuation for its stand-in, and drop comments."""
     out: list[str] = []
     quote = ""
     i = 0
@@ -212,24 +231,33 @@ def _hide_quoted(command: str) -> str:
         ch = command[i]
         following = command[i + 1 : i + 2]
         if ch == "\\" and quote != "'" and following:
-            if not quote and ord(following) in HIDE:
-                out.append(following.translate(HIDE))
-            else:
-                out.append(ch + following.translate(HIDE))
             i += 2
+            if following == "\n":
+                continue  # a line continuation
+            plain = following.translate({**HIDE, **PLAIN})
+            if quote and following not in "$`":
+                plain = ch + plain
+            elif plain == following:
+                plain = ch + following
+            out.append(plain)
+            continue
+        if ch == "#" and not quote and (i == 0 or command[i - 1] in " \t\n;&|()"):
+            end = command.find("\n", i)
+            i = len(command) if end < 0 else end
             continue
         if ch == quote:
             quote = ""
         elif not quote and ch in "'\"":
             quote = ch
-        out.append(ch.translate(HIDE) if quote else ch)
+        table = {**HIDE, **PLAIN} if quote == "'" else HIDE if quote else {}
+        out.append(ch.translate(table))
         i += 1
     return "".join(out)
 
 
 def _shown(token: str) -> str:
-    shown = token.translate(SHOW)
-    return token if shown == token else Quoted(shown)
+    text = token.translate(SHOW)
+    return token if text == token else Quoted(text, token.translate({**SHOW, **BLANK}))
 
 
 def _is_control(tok: str) -> bool:
@@ -239,6 +267,7 @@ def _is_control(tok: str) -> bool:
 
 
 def _strip_subst(tok: str) -> str:
+    tok = tok.live if isinstance(tok, Quoted) else tok
     while True:
         if tok.startswith("`"):
             tok = tok[1:]
@@ -261,14 +290,15 @@ def _fallback(command: str) -> bool:
 
 
 def _strip_heredocs(command: str) -> str:
-    """Replace quoted-delimiter heredoc bodies (pure data) with a here-string placeholder.
+    """Replace heredoc bodies with a here-string placeholder. They are data, except for the
+    substitutions in the body of an unquoted delimiter, which are kept as commands.
 
     The rest of the operator's line is kept (it is still code); the operator becomes
     `<<< __HEREDOC__` so a heredoc fed to an interpreter is still seen as fed input.
     """
     pos = 0
     while m := HEREDOC_OP.search(command, pos):
-        delim = m.group("q") or m.group("e")
+        delim = m.group("q") or m.group("e") or m.group("w")
         eol = command.find("\n", m.end())
         if eol < 0:
             break
@@ -289,6 +319,9 @@ def _strip_heredocs(command: str) -> str:
             pos = m.end()
             continue
         head = command[: m.start()] + HEREDOC_PLACEHOLDER + command[m.end() : eol]
+        if m.group("w"):
+            body = command[body_start:cursor]
+            head += "".join(f"\n$({code})" for code in _substitutions(body))
         command = head + command[end:]
         pos = len(command[: m.start()]) + len(HEREDOC_PLACEHOLDER)
     return command
@@ -296,7 +329,7 @@ def _strip_heredocs(command: str) -> str:
 
 def _tokens(command: str) -> list[str]:
     command = _strip_heredocs(command)
-    command = command.replace("\\\r\n", " ").replace("\\\n", " ")
+    command = command.replace("\\\r\n", " ")
     lex = shlex.shlex(_hide_quoted(command), posix=True, punctuation_chars=PUNCTUATION)
     lex.whitespace_split = True
     lex.whitespace = " \t\r"
@@ -317,8 +350,9 @@ def _shell_code_index(tokens: list[str], i: int) -> int | None:
         if t in SHELL_VALUE_OPTIONS:
             j += 2
             continue
-        if SHORT_CLUSTER.match(t) and "c" in t:
-            saw_c = True
+        if re.match(r"^[-+][A-Za-z]+$", t):
+            saw_c = saw_c or (t[0] == "-" and "c" in t)
+            j += t.count("o") + t.count("O")  # each takes a value, as in `-euo pipefail`
         j += 1
     return j if saw_c and j < len(tokens) else None
 
@@ -326,6 +360,7 @@ def _shell_code_index(tokens: list[str], i: int) -> int | None:
 def _substitutions(tok: str) -> list[str]:
     """Bodies of every `$(...)` (balanced) and backtick substitution anywhere in a token."""
     bodies: list[str] = []
+    tok = tok.live if isinstance(tok, Quoted) else tok
     i, n = 0, len(tok)
     while i < n:
         if tok[i] == "\\":
@@ -491,6 +526,7 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
             target = False
         elif first is None and not ASSIGNMENT.match(tok) and _base(tok) not in WRAPPERS:
             first = tok
+            where.continued = False
             where.compound = where.compound or tok in COMPOUND
             if piped and _base(tok) in INTERPRETERS:
                 out.interp_fed = True
@@ -523,7 +559,11 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
             where.unclear = True
         elif base == "git":
             call = _git_call(_join_substitutions(tokens, i), 0, where.path)
-            out.calls.append(replace(call, direct=first is tok))
+            out.calls.append(
+                replace(
+                    call, direct=first is tok or (first is not None and _base(first) in RUNNERS)
+                )
+            )
         i += 1
     return out
 
@@ -569,7 +609,7 @@ def _config_read_only(args: tuple[str, ...]) -> bool:
     if flags & CONFIG_GET_FLAGS:
         return True
     positional = [a for a in args if not a.startswith("-")]
-    return bool(flags & CONFIG_SHOW_FLAGS) and len(positional) <= 1
+    return len(positional) == 1 and args[0] not in CONFIG_VERBS
 
 
 def _touches_hooks_or_alias(call: GitCall) -> bool:
@@ -592,7 +632,10 @@ def _repo_dir(call: GitCall, cwd: Path) -> Path:
         if rel == REPO_TOP:
             at_top = True  # the same repo as `d`, but not the same folder
             continue
-        path = Path(rel).expanduser()
+        try:
+            path = Path(rel).expanduser()
+        except RuntimeError as exc:  # `~someone` who does not exist
+            raise Blocked(f"cannot tell which repository this uses; {RUN_ALONE}") from exc
         certain = path.is_absolute() or (known and not at_top)
         known, at_top = certain and "$" not in rel and "`" not in rel, False
         d = d / path
@@ -769,14 +812,20 @@ def _check(command: str, cwd: Path, runner: Runner) -> None:
             continue
         # `git --git-dir=$(pwd)/.git commit`: the glued `/.git` looks like the subcommand.
         glued = "commit" in call.args and any(o.endswith("$") for o in call.options)
-        if glued or (call.direct and sub == UNKNOWN_DIR):
+        if glued or (call.direct and re.search(r"[$`]", sub)):
             raise Blocked(UNPARSEABLE)
         if _has_config(call):
             raise Blocked("-c / --config-env on a git alias or non-builtin is not allowed.")
-        repo = _repo_dir(call, cwd)
+        try:
+            repo = _repo_dir(call, cwd)
+            found = aliases[repo] if repo in aliases else _load_aliases(repo, runner)
+        except Blocked:
+            if call.direct:
+                raise
+            continue  # `git` is only an argument here, as in `brew install git gh`
         if repo not in aliases:
             add_repo(repo)
-            aliases[repo] = _load_aliases(repo, runner)
+            aliases[repo] = found
         exp = aliases[repo].get(sub.lower())
         if exp is None:
             continue
@@ -830,6 +879,10 @@ def main(stdin: TextIO, err: TextIO, runner: Runner = default_runner) -> int:
     except Blocked as exc:
         err.write(f"Blocked: {exc}\n")
         return 2
+    except Exception as exc:  # a bug here must not let a commit through
+        if _fallback(command):
+            err.write(f"Blocked: could not check this git command ({exc!r}). {RUN_ALONE}\n")
+            return 2
     return 0
 
 

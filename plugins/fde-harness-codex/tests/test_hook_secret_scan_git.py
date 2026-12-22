@@ -284,3 +284,87 @@ def test_harmless_unquoted_substitutions_are_allowed(cmd: str, repo: Path) -> No
 )
 def test_the_word_git_in_other_commands_is_allowed(cmd: str, repo: Path) -> None:
     assert guard(cmd, repo) == (0, "")
+
+
+STRICT = ["-euo pipefail -c", "-eo pipefail -c", "-euxo pipefail -c", "-ceuo pipefail", "--norc -c"]
+
+
+@pytest.mark.parametrize("flags", STRICT)
+@pytest.mark.parametrize(
+    "code",
+    [
+        "git add -A && git commit --no-verify -m x",
+        "git config core.hooksPath /dev/null",
+        "cd {other} && git commit -m x",
+    ],
+)
+def test_code_after_strict_mode_flags_is_checked(
+    flags: str, code: str, repo: Path, unguarded: Path
+) -> None:
+    assert guard(f"bash {flags} '{code.format(other=unguarded)}'", repo)[0] == 2
+    assert guard(f"bash {flags} 'git add -A && git commit -m x'", repo) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "middle",
+    [
+        "git commit --no-verify -m x",
+        "git config core.hooksPath /dev/null",
+        "cd {other}; git commit",
+    ],
+)
+def test_apostrophes_in_comments_hide_nothing(middle: str, repo: Path, unguarded: Path) -> None:
+    line = middle.format(other=unguarded)
+    for script in (
+        f"# Stage the user's files\n{line}\n# show what's left\ngit status",
+        f"git add -A  # user's files\n{line}  # hook's slow",
+        f"# ends with a backslash \\\n{line}",
+    ):
+        assert guard(script, repo)[0] == 2, script
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "# commit the user's change\ngit commit -m x",
+        "git commit -m 'fix #12' # it's done",
+        "git commit -m 'docs: explain `git commit --no-verify`'",
+        "gh pr create --title x --body 'Blocks `git config core.hooksPath x`'",
+        "rg '`git commit -n`' docs",
+        "echo \\`git commit -n\\`",
+        "git commit -F - <<EOF\nfix: the user's change\nEOF",
+        "git config core.hooksPath",
+        "git config --global core.hooksPath",
+        "mkdir -p /tmp/zz9 && cd /tmp/zz9 && which git gh",
+        "cd $X && brew install git gh",
+        "cd {repo} &&\n  git add . &&\n  git commit -m x",
+    ],
+)
+def test_ordinary_text_and_reads_are_allowed(cmd: str, repo: Path) -> None:
+    assert guard(cmd.replace("{repo}", str(repo)), repo) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "cd ~nosuchuser && git commit -m x",
+        "timeout 9 git $(echo commit) -n -m x",
+        "git $SUB -n -m x",
+        'git commit -m "$(git commit -n)"',
+        "git commit -F - <<EOF\n$(git commit -n)\nEOF",
+        "false &&\ncd {repo}\ngit commit -m x",
+        "cd {repo} && (ls; ls) & git commit -m x",
+    ],
+)
+def test_unsafe_or_unclear_commands_are_blocked(cmd: str, repo: Path, unguarded: Path) -> None:
+    assert guard(cmd.replace("{repo}", str(repo)), unguarded)[0] == 2
+
+
+def test_an_unexpected_error_blocks_a_commit(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*args: object) -> None:
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(hook_secret_scan, "_check", broken)
+    code, err = guard("git commit -m x", repo)
+    assert code == 2 and "could not check" in err
+    assert guard("ls", repo) == (0, "")
