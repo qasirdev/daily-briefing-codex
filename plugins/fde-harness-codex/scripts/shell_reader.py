@@ -11,6 +11,8 @@ from dataclasses import dataclass
 
 UNSURE = "cannot follow this shell text"
 CASE = re.compile(r"case\s[^\n]*?\sin\s")
+SPECIAL = re.compile(r"\$[$!?#*@0-9-]")  # `$$'x'` is `$$` and then a plain `'x'`
+SUBSCRIPT = re.compile(r"\w\[[^\s\]]*$")
 WORD_END = " \t\n;&|()<>"
 ANSI = re.compile(
     r"\\(?:x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|([0-7]{1,3})|(.))", re.DOTALL
@@ -31,9 +33,13 @@ class Heredoc:
 
 
 def _ansi_char(m: re.Match[str]) -> str:
-    for group, base in ((1, 16), (2, 16), (3, 16), (4, 8)):
+    for group in (1, 2, 3):
         if m.group(group):
-            return chr(int(m.group(group), base))
+            return chr(int(m.group(group), 16))
+    if m.group(4):
+        return chr(int(m.group(4), 8) & 0xFF)
+    if m.group(5) == "c":
+        raise ValueError(UNSURE)
     return ANSI_LETTERS.get(m.group(5), m.group(0))
 
 
@@ -81,6 +87,12 @@ class Reader:
                 word_start = True
             elif ch == "\\":
                 out.append(self.take(2))
+                if self.backticks and out[-1][1:] in {"$", "`", "\\"}:
+                    raise ValueError(UNSURE)  # a backtick inside backticks
+            elif SPECIAL.match(self.text, self.i):
+                out.append(self.take(2))
+            elif self.at("$[") or (self.at("<<") and SUBSCRIPT.search(self.text[: self.i])):
+                raise ValueError(UNSURE)  # arithmetic, where `<<` starts no heredoc
             elif (quoted := self.quoted() or self.substitution(in_code=True)) is not None:
                 out.append(quoted)
             elif math and (ch == "\n" or (ch == "#" and starts)):
@@ -156,7 +168,7 @@ class Reader:
                 return "".join(out)
             if self.at("\\\n"):
                 self.take(2)
-            elif self.at("\\"):
+            elif self.at("\\") or SPECIAL.match(self.text, self.i):
                 out.append(self.take(2))
             elif self.heredocs and self.at("\n"):
                 raise ValueError(UNSURE)
@@ -188,14 +200,17 @@ class Reader:
         while self.at(" ") or self.at("\t"):
             self.take()
         word, quoted = "", False
-        while self.more() and self.text[self.i] not in WORD_END:
+        while self.more() and (ch := self.text[self.i]) not in WORD_END:
             if self.at("`") or self.at("$'") or self.at('$"'):
                 raise ValueError(UNSURE)
             if self.at("\\"):
                 word += self.take(2)[1:]
                 quoted = True
             elif self.at("'") or self.at('"'):
-                word += (self.quoted() or "")[1:-1]
+                part = (self.quoted() or "")[1:-1]
+                if ch == '"' and re.search(r"[$`\\]", part):
+                    raise ValueError(UNSURE)
+                word += part
                 quoted = True
             else:
                 word += self.take()

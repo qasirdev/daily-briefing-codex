@@ -13,7 +13,8 @@ shell, the arguments of `eval`, and `$(git ...)` / backtick substitutions. Text 
 Accepted over-blocks: a pipe into an interpreter or `xargs` in a command that also names `git`
 and `commit`, and a commit (or a subcommand that might be an alias for one) after a `cd` that the
 shell may skip or undo (see `Moves`), or in a folder only the shell can work out (`cd $X`).
-Accepted gap: a subcommand glued together by the shell, as in `git ${x}mit`.
+So are a subcommand only the shell knows (`git $c`), and any command naming `git` that
+`shell_reader` cannot follow.
 """
 
 from __future__ import annotations
@@ -48,9 +49,9 @@ RUNNERS = {  # start the program named in their arguments
     "!", "caffeinate", "do", "docker", "elif", "else", "find", "if", "kubectl", "nice", "npx",
     "podman", "ssh", "stdbuf", "then", "timeout", "until", "uv", "watch", "while", "xargs",
 }  # fmt: skip
-NAMES_ONLY = {  # `git` in their arguments is a name or text (`-v` is `command -v git`)
-    "-v", "-V", "apk", "apt", "apt-get", "brew", "cat", "dnf", "echo", "grep", "head", "ls", "man",
-    "mkdir", "npm", "pip", "printf", "rg", "tail", "test", "touch", "type", "whereis", "which",
+NAMES_ONLY = {  # `git` in their arguments is a name or text
+    "apk", "apt", "apt-get", "brew", "cat", "dnf", "echo", "grep", "head", "ls", "man",
+    "mkdir", "pip", "printf", "rg", "tail", "test", "touch", "type", "whereis", "which",
 }  # fmt: skip
 COMPOUND = {"if", "then", "elif", "else", "while", "until", "for", "do", "case", "function"}
 SHELL_VALUE_OPTIONS = {"--rcfile", "--init-file"}
@@ -434,7 +435,7 @@ def _nested(out: Parsed, code: str, cds: tuple[str, ...], depth: int) -> None:
     try:
         out.merge(_parse(code, cds, depth + 1))
     except ValueError:
-        if _fallback(code):
+        if FALLBACK_GIT.search(code):
             raise
 
 
@@ -469,7 +470,8 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
         if target:
             target = False
         elif first is None and not ASSIGNMENT.match(tok) and _base(tok) not in WRAPPERS:
-            first = tok
+            asks = tok in {"-v", "-V"} and tokens[i - 1] == "command"
+            first = "which" if asks else tok
             where.compound = where.compound or tok in COMPOUND
         if _base(tok) in INTERPRETERS and first is not None:
             # `timeout 60 bash <<EOF` and `sudo -u me bash <<EOF` feed the interpreter too.
@@ -727,7 +729,7 @@ def _check(command: str, cwd: Path, runner: Runner) -> None:
     try:
         parsed = _parse(command)
     except ValueError as exc:
-        if _fallback(command):
+        if FALLBACK_GIT.search(command):
             raise Blocked(UNPARSEABLE) from exc
         return
     if parsed.interp_fed and _fallback(command):
@@ -758,10 +760,7 @@ def _check(command: str, cwd: Path, runner: Runner) -> None:
             continue
         # `git --git-dir=$(pwd)/.git commit`: the glued `/.git` looks like the subcommand.
         glued = "commit" in call.args and any(o.endswith("$") for o in call.options)
-        # `for c in ..; do git $c; done` is fine as long as nothing in it looks like a commit.
-        hints = "-m" in call.args or _skips_hooks(call) or _fallback(command)
-        hidden = sub == UNKNOWN_DIR or (re.search(r"[$`]", sub) and hints)
-        if glued or (call.direct and hidden):
+        if glued or (call.direct and re.search(r"[$`]", sub)):
             raise Blocked(UNPARSEABLE)
         if _has_config(call):
             raise Blocked("-c / --config-env on a git alias or non-builtin is not allowed.")

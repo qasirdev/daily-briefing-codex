@@ -453,9 +453,6 @@ def test_moves_after_nested_quotes_and_assignments(cmd: str, repo: Path, unguard
 @pytest.mark.parametrize(
     "cmd",
     [
-        "for c in status log; do git $c; done",
-        "git $FLAGS status",
-        'git "$@"',
         'git commit -m "$(printf "fix: x\\n\\nCloses #12")"',
         'git commit -m "$(printf "%s\\n" "it\'s (#12)")" && git push',
         "git commit -m $'fix: don\\'t x\\n\\nFixes #12 -n'",
@@ -467,4 +464,39 @@ def test_moves_after_nested_quotes_and_assignments(cmd: str, repo: Path, unguard
     ],
 )
 def test_ordinary_nested_quotes_are_allowed(cmd: str, repo: Path) -> None:
+    assert guard(cmd, repo) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "echo $$'\\' ; git commit -n -m x #'",
+        'echo "$(case a in b) ;; esac)"; git ci',
+        'cat <<"E\\$F"\nx\nE$F\ngit commit -n -m x\nE\\$F',
+        "x=$[1<<2]\ngit commit -n -m x\n2]",
+        "a[1<<2]=3\ngit commit -n -m x\n2]=3",
+        "git commit $'\\455n' -m x",
+        "echo `echo \\`git commit -n -m x\\``",
+        "env -v git $X -m x",
+        "npm exec git $X",
+        # A subcommand only the shell knows could be an alias for a commit.
+        "for c in status log; do git $c; done",
+        'git "$@"',
+    ],
+)
+def test_shell_text_that_cannot_be_followed_is_blocked(cmd: str, repo: Path) -> None:
+    assert guard(cmd, repo)[0] == 2
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "echo $$ $# $? && git status",
+        'x="$((1 << 2))"; git status',
+        "command -v git && cd $X && command -v git gh",
+        "echo `printf 'a\\n'` && git status",
+        "echo it's done",
+    ],
+)
+def test_followable_shell_text_is_allowed(cmd: str, repo: Path) -> None:
     assert guard(cmd, repo) == (0, "")
