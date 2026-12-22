@@ -7,6 +7,8 @@ briefing that will be built with it (LangGraph agents; not started yet).
 - `specs/`: one spec per feature; `specs/000-standing-rules.md` applies to everything
 - `docs/superpowers/plans/`: implementation plans
 - `plugins/fde-harness-codex/scripts/`: check scripts shared by git hooks, `make check` and CI
+- `.codex/hooks.json`: Codex hooks for this repo; `.codex/fde-harness.json`: their settings
+- `plugins/fde-harness-codex/hooks/`: the same hooks for repos that install the plugin
 - `plugins/fde-harness-codex/githooks/`: the git pre-commit secret scan
 - `scripts/`, `tests/`: repo tooling and its tests
 - `.github/workflows/ci.yml`: check, secrets and supply-chain jobs
@@ -20,6 +22,8 @@ briefing that will be built with it (LangGraph agents; not started yet).
 - Python 3.12 through uv. Add dependencies with `uv add`; never edit `uv.lock` by hand.
   `uv` refuses releases younger than 14 days (standing rule 9).
 - Scripts under `plugins/` use only the standard library and stay Python 3.9 compatible.
+- Hooks exit 0 to allow, 2 to block with a reason on stderr, 1 when they could not run. They never
+  write to stdout.
 - Tests sit beside the code they cover. Write the failing test first.
 - GitHub Actions are pinned to a commit SHA, with the version in a comment.
 - One pull request does one thing. Commits carry no tool attribution.

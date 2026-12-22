@@ -88,7 +88,7 @@ def test_limits_are_80_root_and_60_nested(tmp_path):
 - Test: matching `plugins/fde-harness-codex/tests/test_*.py`
 
 **Interfaces:**
-- Produces, in `hooklib.py`: `CONFIG_FILE = Path(".codex") / "fde-harness.json"`; `patch_paths(patch: str) -> list[PatchPath]`; `PatchPath(path: str, kind: Literal["add", "update", "delete", "move"])`; unchanged `load_config`, `resolve_tool`, `read_payload`, `payload_cwd`, `Runner`, `default_runner`
+- Produces, in `hooklib.py`: `CONFIG_FILE = Path(".codex") / "fde-harness.json"`; `patch_paths(patch: str) -> list[PatchPath]`; `PatchPath(path: str, kind: str)`; unchanged `load_config`, `resolve_tool`, `read_payload`, `payload_cwd`, `Runner`, `default_runner`
 - Exit codes for every hook: `0` allow, `2` block or continue with the reason on stderr, `1` the hook could not run
 
 - [ ] **Step 1: Write failing patch parser tests.**
@@ -117,7 +117,7 @@ def test_patch_paths_reads_headers_only():
 ```
 
 - [ ] **Step 2: Run it.** Expected: import error for `patch_paths`.
-- [ ] **Step 3: Implement `patch_paths`.** A header is a line that starts at column 0 with `*** Add File: `, `*** Update File: `, `*** Delete File: ` or `*** Move to: `. Content lines start with `+`, `-`, a space or `@@`, so they never match.
+- [ ] **Step 3: Implement `patch_paths`.** A header is a line that, once trimmed as Codex trims it, starts with `*** Add File: `, `*** Update File: `, `*** Delete File: ` or `*** Move to: `. Added and removed lines start with `+` or `-`, so they never match.
 - [ ] **Step 4: Port the environment guard and its tests.** Tools are `Bash` and `apply_patch`; for a patch, check every `PatchPath` and its symlink target. Add: rename to `.env` is blocked, `.env.example` is allowed, content that mentions `.env` is allowed. The message drops vendor names.
 - [ ] **Step 5: Port the commit guard and all its tests.** Only `SETUP_HINT` changes, to ``Run the `setup` skill (in the plugin's own repo: `make setup`).``
 - [ ] **Step 6: Port the formatter and its tests.** It handles every path of kind `add`, `update` or `move` that still exists and resolves inside the repo. Exit 2 lists all lint errors across files. Add a test with one deleted, one clean and one unfixable file: result 2, only the unfixable file named.
