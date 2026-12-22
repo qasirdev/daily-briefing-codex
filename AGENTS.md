@@ -1,16 +1,15 @@
 # daily-briefing-codex
 
 The home of `fde-harness-codex`, a Codex-native harness and plugin, and of a personal daily
-briefing that will be built with it (LangGraph agents; not started yet).
+briefing built with it (so far only the schedule; the LangGraph agents come next).
 
 ## Repo map
 - `specs/`: one spec per feature; `specs/000-standing-rules.md` applies to everything
 - `docs/superpowers/plans/`: implementation plans
-- `plugins/fde-harness-codex/scripts/`: check scripts shared by git hooks, `make check` and CI
+- `backend/app/features/<name>/`: one folder per feature, each with its own `AGENTS.md`
 - `.codex/`: Codex config, agents, command rules and hooks for this repo
 - `.agents/skills/add-feature/`: the build loop below, as a skill
-- `plugins/fde-harness-codex/hooks/`: the same hooks for repos that install the plugin
-- `plugins/fde-harness-codex/githooks/`: the git pre-commit secret scan
+- `plugins/fde-harness-codex/`: the installable plugin, and the check scripts used here and in CI
 - `scripts/`, `tests/`: repo tooling and its tests
 - `.github/workflows/ci.yml`: check, secrets, supply-chain and codex jobs
 
