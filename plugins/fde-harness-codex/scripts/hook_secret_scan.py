@@ -55,8 +55,9 @@ LAUNCHERS = {  # start the program named in their arguments
 READERS = {  # may be launched too, and take `git` as a name or text
     "cat", "echo", "grep", "head", "ls", "printf", "pytest", "rg", "sed", "tail", "which",
 }  # fmt: skip
+FIND_RUNS = {"-exec", "-execdir", "-ok", "-okdir"}  # without one, `find` starts nothing
 KEYWORDS = {"!", "if", "then", "elif", "else", "while", "until", "do"}  # a command follows
-COMPOUND = {"!", "if", "then", "elif", "else", "while", "until", "for", "do", "case", "function"}
+COMPOUND = {"if", "then", "elif", "else", "while", "until", "for", "do", "case", "function"}
 SHELL_VALUE_OPTIONS = {"--rcfile", "--init-file"}
 BUILTINS = {
     "add", "am", "annotate", "apply", "archive", "bisect", "blame", "branch", "bundle",
@@ -298,7 +299,24 @@ def _base(tok: str) -> str:
 
 
 def _names_git(command: str) -> bool:
-    return FALLBACK_GIT.search(re.sub(r"\\\n|['\"\\]", "", command)) is not None
+    # A backslash joins two lines, but not in a comment: look at the text both ways.
+    joined, split = command.replace("\\\n", ""), command.replace("\\\n", "\n")
+    return any(FALLBACK_GIT.search(re.sub(r"['\"\\]", "", text)) for text in (joined, split))
+
+
+def _launches_git(words: list[str], tok: str) -> bool:
+    """Is `tok` the program these words start, and not a name, a folder or a search term?"""
+    names = {_base(word) for word in words}
+    if not (_base(words[0]) in LAUNCHERS or words[0][:1] == "-") or names & READERS:
+        return False
+    if _strip_subst(tok) != "git" and not tok.endswith("bin/git"):
+        return False
+    if "find" in names:
+        return bool(FIND_RUNS & set(words))
+    if "uv" in names and words[-1] != "run":  # `uv run ruff check git`
+        near = words[-2:]
+        return any(word[:1] == "-" or _base(word) in WRAPPERS | LAUNCHERS for word in near)
+    return True
 
 
 def _fallback(command: str) -> bool:
@@ -462,7 +480,7 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
     first: str | None = None  # command word of the current simple command
     fed = interpreter = False  # is it given input, and does it run its input as code?
     target = False
-    reads = False  # has a program that only reads its arguments been named?
+    start = 0  # where that word is
     where = Moves(cds)
     i = 0
     while i < len(tokens):
@@ -475,7 +493,6 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
             continue
         if _is_control(tok):
             fed, interpreter = tok.rstrip("\n") in {"|", "|&"}, False
-            reads = False
             where.separator(tok)
             first, target = None, False
             i += 1
@@ -486,12 +503,12 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
         elif first is None and not ASSIGNMENT.match(tok) and _base(tok) not in WRAPPERS:
             asks = tok in {"-v", "-V"} and tokens[i - 1] == "command"
             first = "which" if asks else tok
+            start = i
             where.compound = where.compound or tok in COMPOUND
             if tok in KEYWORDS:
                 first = None
                 i += 1
                 continue
-        reads = reads or _base(tok) in READERS
         if _base(tok) in INTERPRETERS and first is not None:
             # `timeout 60 bash <<EOF` and `sudo -u me bash <<EOF` feed the interpreter too.
             if first is tok or _base(first) in LAUNCHERS or first[:1] == "-":
@@ -519,15 +536,15 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
             out.env_git = True
         if ENV_DANGER.match(tok):
             out.env_danger = True
-        wrapped = i > 0 and _base(tokens[i - 1]) in WRAPPERS
+        wrapped = i > 0 and _base(tokens[i - 1]) in {*WRAPPERS, "!"}
         if base in {"cd", "pushd"}:
             where.move(_cd_target(tokens, i), is_command=first is tok and not wrapped)
         elif base == "popd":
             where.unclear = True
         elif base == "git":
             call = _git_call(_join_substitutions(tokens, i), 0, where.path)
-            launched = first is not None and (_base(first) in LAUNCHERS or first[:1] == "-")
-            started = first is tok or (launched and not reads)
+            launched = first is not None and _launches_git([first, *tokens[start + 1 : i]], tok)
+            started = first is tok or launched
             out.calls.append(replace(call, direct=started))
         i += 1
     return out
