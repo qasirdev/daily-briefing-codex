@@ -98,6 +98,8 @@ def test_cli_exit_codes_and_message(tmp_path: Path) -> None:
         "- ? uses",
         "- [uses: x/y@v1]",
         "- ?",
+        "- { ?",
+        "- [ ?",
         '- "\\x75ses"',
     ],
 )

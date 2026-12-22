@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Print the instructions of a Codex agent, so any other tool can run the same agent.
 
-agent_prompt.py NAME [--root DIR] [--ref REF]
+agent_prompt.py NAME (--ref REF | --work-tree) [--root DIR]
 
 For a review, pass the base branch as --ref. The agent is then read from that commit, so the
-change under review cannot rewrite its own reviewer.
+change under review cannot rewrite its own reviewer. --work-tree is for trying out an edit.
 """
 
 from __future__ import annotations
@@ -65,7 +65,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name")
     parser.add_argument("--root", type=Path, default=Path.cwd())
-    parser.add_argument("--ref", help="read the agent from this commit, not the work tree")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--ref", help="read the agent from this commit, such as origin/main")
+    source.add_argument("--work-tree", action="store_true", help="read the local files")
     args = parser.parse_args(argv)
     try:
         known = prompts(agent_files(args.root, args.ref))
