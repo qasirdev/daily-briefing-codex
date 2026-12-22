@@ -11,6 +11,7 @@ import { SignIn } from "./sign-in";
 const PAGES = [
   { href: "/", name: "Briefing" },
   { href: "/tasks/", name: "Tasks" },
+  { href: "/preferences/", name: "Preferences" },
   { href: "/runs/", name: "Runs" },
 ];
 
@@ -49,7 +50,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </a>
       <header className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-4 sm:px-8">
         <nav aria-label="Pages">
-          <ul className="flex gap-1">
+          <ul className="flex flex-wrap gap-1">
             {PAGES.map(({ href, name }) => (
               <li key={href}>
                 <Link

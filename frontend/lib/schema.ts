@@ -88,6 +88,7 @@ export const task = z.object({
 });
 
 export const taskList = z.array(task);
+export const preferenceList = z.array(z.object({ id: z.guid(), text: z.string() }));
 
 export type Source = z.infer<typeof source>;
 export type Item = z.infer<typeof item>;

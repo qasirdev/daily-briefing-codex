@@ -45,6 +45,17 @@ class Task(Base):
     )
 
 
+class Preference(Base):
+    """A standing wish that every plan reads."""
+
+    __tablename__ = "preferences"
+    __table_args__ = (UniqueConstraint("text", name="uq_preferences_text"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    text: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Run(Base):
     __tablename__ = "runs"
     __table_args__ = (

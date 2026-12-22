@@ -1,5 +1,5 @@
 /** Calls to our own server. The session is an HttpOnly cookie, so no code here ever sees it. */
-import type { ZodType } from "zod";
+import { z, type ZodType } from "zod";
 
 const TIMEOUT_MS = 10_000;
 
@@ -10,6 +10,7 @@ export class ApiError extends Error {
   constructor(
     readonly failure: Failure,
     readonly fields: string[] = [],
+    readonly code = "", // the server's own word for it
   ) {
     super(failure);
   }
@@ -25,10 +26,12 @@ const FAILURES: Record<number, Failure> = {
   504: "unavailable",
 };
 
-async function fieldsOf(response: Response): Promise<string[]> {
-  const body: unknown = await response.json().catch(() => null);
-  const fields = body && typeof body === "object" && "fields" in body ? body.fields : [];
-  return Array.isArray(fields) ? fields.filter((field) => typeof field === "string") : [];
+const errorBody = z.object({ error: z.string(), fields: z.array(z.string()).default([]) });
+
+async function failed(response: Response): Promise<ApiError> {
+  const body = errorBody.safeParse(await response.json().catch(() => null));
+  const { error, fields } = body.success ? body.data : { error: "", fields: [] };
+  return new ApiError(FAILURES[response.status] ?? "unexpected", fields, error);
 }
 
 async function request(method: string, path: string, body?: unknown): Promise<Response> {
@@ -46,8 +49,7 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
     throw new ApiError("unavailable");
   }
   if (response.ok) return response;
-  const failure = FAILURES[response.status] ?? "unexpected";
-  throw new ApiError(failure, failure === "bad_input" ? await fieldsOf(response) : []);
+  throw await failed(response);
 }
 
 export async function read<T>(path: string, schema: ZodType<T>): Promise<T> {

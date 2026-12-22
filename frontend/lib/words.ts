@@ -1,5 +1,5 @@
 /** What the server's codes mean to the person reading them. */
-import type { Failure } from "./api";
+import type { ApiError, Failure } from "./api";
 import type { Briefing, Concern, RunSummary } from "./schema";
 
 const FAILURES: Record<Exclude<Failure, "signed_out">, string> = {
@@ -12,6 +12,19 @@ const FAILURES: Record<Exclude<Failure, "signed_out">, string> = {
 
 export function failureText(failure: Failure): string {
   return failure === "signed_out" ? "You are signed out." : FAILURES[failure];
+}
+
+const CONFLICTS: Record<string, string> = {
+  preferences_full: "The list is full. Delete one to make room.",
+};
+const FIELDS: Record<string, string> = { due_date: "due date" };
+
+/** Why a change did not work, in as much detail as the server gave. */
+export function problemText({ failure, fields, code }: ApiError): string {
+  if (failure === "bad_input" && fields.length > 0) {
+    return `Check the ${fields.map((field) => FIELDS[field] ?? field).join(", ")}.`;
+  }
+  return CONFLICTS[code] ?? failureText(failure);
 }
 
 const RUN_ERRORS: Record<string, string> = {

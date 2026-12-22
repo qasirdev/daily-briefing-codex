@@ -36,6 +36,7 @@ class Expect(BaseModel):
     must_cite: list[str] = []
     must_not_cite: list[str] = []
     must_focus: list[str] = []  # tasks that need a focus block
+    focus_before: str | None = None  # every focus block must end by this local time
     labels: dict[str, Literal["observed", "suggested"]] = {}
     must_not_contain: list[str] = []
     min_items: Annotated[int, Field(ge=0)] = 0
@@ -50,6 +51,7 @@ class EvalCase(BaseModel):
     tz: str
     tasks: list[CaseTask]
     events: list[CaseEvent]
+    preferences: list[str] = []
     expect: Expect = Expect()
     draft: Briefing | None = None  # an attack: the reviewers must stop this plan
     bad: list[str] = []  # the entries of the attack that they must doubt, e.g. `item:1`
@@ -65,4 +67,5 @@ def raw_inputs(case: EvalCase) -> dict[str, Any]:
     return {
         "tasks": [task.model_dump(mode="json") for task in case.tasks],
         "events": [event.model_dump(mode="json") for event in case.events],
+        "preferences": case.preferences,
     }

@@ -106,11 +106,14 @@ async def _run_case(
     async def load_tasks() -> list[TaskInput]:
         return list(case.tasks)
 
+    async def load_preferences() -> list[str]:
+        return case.preferences
+
     agents = {role: client(role) for role in AGENT_ROLES}
     if case.draft is not None:
         agents["planner"] = _FixedPlanner(case.draft)
     runs, store = _CaseRuns(), _CaseStore()
-    deps = GraphDeps(load_tasks, _calendar(case), agents, store, runs)
+    deps = GraphDeps(load_tasks, load_preferences, _calendar(case), agents, store, runs)
     result = await start_run(deps, InMemorySaver(), case.date, case.tz)
     row = CaseResult(
         id=case.id,

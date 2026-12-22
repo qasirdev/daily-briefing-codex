@@ -1,12 +1,12 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
-import { ApiError, send, type Failure } from "@/lib/api";
+import { useState, type FormEvent } from "react";
 import { taskList, type Task } from "@/lib/schema";
-import { useSession } from "@/lib/session";
 import { shortDay } from "@/lib/time";
+import { useChange } from "@/lib/use-change";
 import { useLoad } from "@/lib/use-load";
-import { failureText, PRIORITIES } from "@/lib/words";
+import { PRIORITIES } from "@/lib/words";
+import { ConfirmDelete } from "./confirm-delete";
 import { Failed, Loading, Notice } from "./notice";
 
 type Fields = { title: string; notes: string | null; due_date: string | null; priority: number };
@@ -101,24 +101,24 @@ type RowProps = {
 };
 
 function TaskRow({ task, busy, onSave, onDelete }: RowProps) {
-  const [mode, setMode] = useState<"show" | "edit" | "delete">("show");
-  const [left, setLeft] = useState<"edit" | "delete" | null>(null); // focus returns to its button
+  const [editing, setEditing] = useState(false);
+  const [edited, setEdited] = useState(false); // focus returns to the button
   const done = task.status === "done";
-  const close = (from: "edit" | "delete") => {
-    setLeft(from);
-    setMode("show");
+  const close = () => {
+    setEdited(true);
+    setEditing(false);
   };
 
-  if (mode === "edit") {
+  if (editing) {
     return (
       <li className="py-5">
         <TaskForm
           task={task}
           busy={busy}
-          onCancel={() => close("edit")}
+          onCancel={close}
           onSave={async (fields) => {
             const saved = await onSave(fields);
-            if (saved) close("edit");
+            if (saved) close();
             return saved;
           }}
         />
@@ -147,79 +147,30 @@ function TaskRow({ task, busy, onSave, onDelete }: RowProps) {
           {task.notes && <span className="block whitespace-pre-wrap">{task.notes}</span>}
         </span>
       </label>
-      {mode === "delete" ? (
-        <div key="ask" className="flex flex-wrap items-center gap-2">
-          <span>Delete this task for good?</span>
-          <button type="button" className="button" disabled={busy} onClick={onDelete}>
-            Delete
-          </button>
-          <button
-            type="button"
-            className="button-quiet"
-            autoFocus // a second Enter must not delete
-            onClick={() => close("delete")}
-          >
-            Keep
-          </button>
-        </div>
-      ) : (
-        <div key="show" className="flex gap-2">
-          <button
-            type="button"
-            className="button-quiet"
-            autoFocus={left === "edit"}
-            aria-label={`Edit ${task.title}`}
-            onClick={() => setMode("edit")}
-          >
-            Edit
-          </button>
-          <button
-            type="button"
-            className="button-quiet"
-            autoFocus={left === "delete"}
-            aria-label={`Delete ${task.title}`}
-            onClick={() => setMode("delete")}
-          >
-            Delete
-          </button>
-        </div>
-      )}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className="button-quiet"
+          autoFocus={edited}
+          aria-label={`Edit ${task.title}`}
+          onClick={() => setEditing(true)}
+        >
+          Edit
+        </button>
+        <ConfirmDelete
+          name={task.title}
+          question="Delete this task for good?"
+          busy={busy}
+          onDelete={onDelete}
+        />
+      </div>
     </li>
   );
 }
 
-function problemText(failure: Failure, fields: string[]): string {
-  const names: Record<string, string> = { due_date: "due date" };
-  const list = fields.map((field) => names[field] ?? field).join(", ");
-  return failure === "bad_input" && list ? `Check the ${list}.` : failureText(failure);
-}
-
 export function Tasks() {
-  const { signedOut } = useSession();
   const { data: tasks, failure, reload } = useLoad("/api/tasks", taskList);
-  const [problem, setProblem] = useState("");
-  const [busy, setBusy] = useState(false);
-  const running = useRef(false);
-
-  async function change(...request: Parameters<typeof send>): Promise<boolean> {
-    if (running.current) return false; // a double click must not add a task twice
-    running.current = true;
-    setBusy(true);
-    setProblem("");
-    try {
-      await send(...request);
-      return true;
-    } catch (error) {
-      const known = error instanceof ApiError ? error : new ApiError("unexpected");
-      if (known.failure === "signed_out") signedOut();
-      else setProblem(problemText(known.failure, known.fields));
-      return false;
-    } finally {
-      reload();
-      running.current = false;
-      setBusy(false);
-    }
-  }
+  const { change, busy, problem } = useChange(reload);
 
   const rows = (status: Task["status"]) =>
     (tasks ?? [])

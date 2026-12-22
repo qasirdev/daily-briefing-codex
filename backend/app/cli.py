@@ -45,6 +45,7 @@ from backend.app.features.evals.cases import GOLDEN, load_cases
 from backend.app.features.evals.runner import MAX_COST_USD, PASS_MARK, run_evals
 from backend.app.features.llm.check import check_models
 from backend.app.features.llm.client import client_for, client_for_model
+from backend.app.features.preferences.repo import texts as preference_texts
 from backend.app.features.runs.limits import RunLimits
 from backend.app.features.runs.repo import RunStore
 from backend.app.features.runs.tracing import disable_third_party_tracing
@@ -89,8 +90,13 @@ async def _calendar(settings: Settings, stack: AsyncExitStack) -> CalendarSource
 
 
 def _graph_deps(settings: Settings, sessions: Sessions, calendar: CalendarSource) -> GraphDeps:
+    async def load_preferences() -> list[str]:
+        async with sessions() as session:
+            return await preference_texts(session)
+
     return GraphDeps(
         load_tasks=lambda: open_tasks(sessions),
+        load_preferences=load_preferences,
         calendar=calendar,
         agents={role: client_for(settings, role) for role in AGENT_ROLES},
         store=SqlBriefingStore(sessions),

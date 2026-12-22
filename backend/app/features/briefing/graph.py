@@ -105,6 +105,7 @@ class RunRecorder(StepRecorder, LimitRecorder, Protocol):
 @dataclass
 class GraphDeps:
     load_tasks: Callable[[], Awaitable[list[TaskInput]]]
+    load_preferences: Callable[[], Awaitable[list[str]]]
     calendar: CalendarSource
     agents: Mapping[AgentRole, LlmClient]
     store: BriefingStore
@@ -144,7 +145,17 @@ def screen_inputs(raw: dict[str, Any], day: str, tz: str) -> BriefingInputs:
             cleaned[group].append(clean)
             if flags:
                 flagged[f"{kind}:{entry['id']}"] = flags
-    return BriefingInputs.model_validate({"date": day, "tz": tz, "flags": flagged, **cleaned})
+    wishes = [screen_text(text, max_len=LIMITS["title"]) for text in raw["preferences"]]
+    flagged |= {f"preference:{n}": list(w.flags) for n, w in enumerate(wishes) if w.flags}
+    return BriefingInputs.model_validate(
+        {
+            "date": day,
+            "tz": tz,
+            "preferences": [w.text for w in wishes],
+            "flags": flagged,
+            **cleaned,
+        }
+    )
 
 
 def _verdicts(review: Review | None) -> dict[str, Verdict] | None:
@@ -214,6 +225,7 @@ def build_graph(deps: GraphDeps) -> StateGraph[BriefingState]:
     async def load_inputs(state: BriefingState) -> BriefingState:
         async with step(state, "load_inputs") as (span, result):
             tasks = await deps.load_tasks()
+            preferences = await deps.load_preferences()
             events: list[CalendarEvent] = []
             degraded: list[str] = []
             try:
@@ -228,10 +240,11 @@ def build_graph(deps: GraphDeps) -> StateGraph[BriefingState]:
             # Written even when False, so a resumed run clears what an earlier try left.
             await deps.runs.mark_degraded(uuid.UUID(state["run_id"]), bool(degraded))
             set_attrs(span, items_count=len(tasks) + len(events), degraded_count=len(degraded))
-            result.detail.update(tasks=len(tasks), events=len(events))
+            result.detail.update(tasks=len(tasks), events=len(events), preferences=len(preferences))
             raw = {
                 "tasks": [t.model_dump(mode="json") for t in tasks],
                 "events": [_event_data(e) for e in events],
+                "preferences": preferences,
             }
             return {"raw": raw, "degraded": degraded}
 

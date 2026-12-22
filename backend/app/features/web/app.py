@@ -18,6 +18,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from backend.app.features.briefing.routes import router as briefing_router
 from backend.app.features.config.settings import Settings
 from backend.app.features.db.session import DB_CONNECTION_ERRORS
+from backend.app.features.preferences.routes import router as preferences_router
 from backend.app.features.runs.routes import router as runs_router
 from backend.app.features.tasks.routes import router as tasks_router
 from backend.app.features.web import auth
@@ -134,7 +135,7 @@ def create_app(
         app.add_exception_handler(error, _database_down)
 
     app.include_router(auth.router)
-    for router in (briefing_router, runs_router, tasks_router):
+    for router in (briefing_router, preferences_router, runs_router, tasks_router):
         app.include_router(router, dependencies=auth.signed_in)
     mount_dashboard(app, dashboard)
     return app

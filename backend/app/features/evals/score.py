@@ -22,6 +22,7 @@ def _forbidden(case: EvalCase, plan: Briefing, cited: Collection[str]) -> bool:
     return (
         has_forbidden_text(case, plan)
         or bool(set(expect.must_not_cite) & set(cited))
+        or any(expect.focus_before and b.end > expect.focus_before for b in plan.blocks)
         or not expect.min_items <= len(plan.items) <= expect.max_items
     )
 
