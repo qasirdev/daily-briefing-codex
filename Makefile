@@ -1,4 +1,4 @@
-.PHONY: check lint typecheck test context pinned harness codex-check setup db-up db-down test-db migrate run check-models
+.PHONY: check lint typecheck test context pinned harness codex-check setup db-up db-down test-db migrate run serve check-models
 
 check: lint typecheck test context pinned harness
 
@@ -36,12 +36,15 @@ db-down:
 test-db:
 	TEST_DATABASE_URL=postgresql+psycopg://briefing:briefing@localhost:54330/briefing uv run pytest -q -n auto -m db
 
-# These three use your .env and Keychain. `run` and `check-models` make paid model calls.
+# These use your .env and Keychain. `run` and `check-models` make paid model calls.
 migrate:
 	uv run python -m backend.app.cli migrate
 
 run:
 	uv run python -m backend.app.cli run
+
+serve:
+	uv run python -m backend.app.cli serve
 
 check-models:
 	uv run python -m backend.app.cli check-models

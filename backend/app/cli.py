@@ -14,6 +14,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import uvicorn
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import text
@@ -45,6 +46,7 @@ from backend.app.features.runs.limits import RunLimits
 from backend.app.features.runs.repo import RunStore
 from backend.app.features.runs.tracing import disable_third_party_tracing
 from backend.app.features.schedule.schedule import next_run_at
+from backend.app.features.web.app import SERVE_SECRETS, create_app
 
 ROOT = Path(__file__).resolve().parents[2]
 RUN_LOCK_KEY = 0x6461696C79636478  # any fixed number; every run takes the same lock
@@ -165,6 +167,12 @@ async def _check_models(settings: Settings) -> int:
     return 0 if all(c.result == "ok" for c in checks) else 1
 
 
+def _serve(settings: Settings, port: int) -> None:
+    engine = make_engine(settings.database_url)
+    app = create_app(settings, make_sessionmaker(engine))
+    uvicorn.run(app, host="127.0.0.1", port=port, access_log=False)
+
+
 def _google_auth() -> int:
     from backend.app.features.calendar.auth_cli import run_google_auth
 
@@ -184,6 +192,8 @@ def _parser() -> argparse.ArgumentParser:
     how = run.add_mutually_exclusive_group()
     how.add_argument("--resume", type=uuid.UUID, metavar="RUN_ID")
     how.add_argument("--force", action="store_true", help="start again even if one succeeded")
+    serve = commands.add_parser("serve", help="serve the dashboard on this computer only")
+    serve.add_argument("--port", type=int, default=8000)
     commands.add_parser("migrate", help="create or update the database tables")
     commands.add_parser("check-models", help="one small paid call to each configured model")
     commands.add_parser("google-auth", help="one-off Google Calendar consent")
@@ -204,6 +214,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "check-models":
             return asyncio.run(_check_models(load_settings(resolve=["openrouter_api_key"])))
+        if args.command == "serve":
+            _serve(load_settings(resolve=SERVE_SECRETS), args.port)
+            return 0
         settings = load_settings(resolve=run_secrets)
         day = args.date or datetime.now(ZoneInfo(settings.briefing_tz)).date()
         return asyncio.run(_run(settings, day, args.resume, args.force))

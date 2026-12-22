@@ -7,6 +7,7 @@ Spec: `specs/004-briefing-inputs.md`.
 ## Owns
 - `schemas.py`: `TaskIn`, `TaskOut`, `TaskUpdate`.
 - `repo.py`: `list_tasks`, `list_open_tasks`, `create_task`, `update_task`, `set_status`, `delete_task`.
+- `routes.py`: `/api/tasks` (spec 006).
 - Table `tasks` (in `db/models.py`).
 
 ## Contracts

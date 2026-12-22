@@ -9,7 +9,7 @@ Spec: `specs/005-planner-run.md`.
 - `service.py`: `start_run`, `resume_run`, the time limit, checkpoint clean-up.
 - `prompt.py` and `prompts/`: versioned prompts. Change a prompt by adding a new version.
 - `schema.py`, `validate.py`: what a reply must look like, and the code checks on it.
-- `store.py`: `SqlBriefingStore`; one briefing per date.
+- `store.py`: `SqlBriefingStore`; one briefing per date. `routes.py`: `/api/briefing` (spec 006).
 
 ## Contracts
 - State is saved after every step, so it holds plain JSON only: no clients, no secrets.

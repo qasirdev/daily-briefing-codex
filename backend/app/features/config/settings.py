@@ -68,8 +68,10 @@ class Settings(BaseSettings):
     app_access_token: SecretStr | None = None
     session_secret: SecretStr | None = None
     allowed_hosts: Annotated[list[str], NoDecode] = ["127.0.0.1", "localhost"]
+    # Other addresses that may change data, such as `next dev`; none by default.
+    dev_origins: Annotated[list[str], NoDecode] = []
 
-    @field_validator(*MODEL_FIELDS, "allowed_hosts", mode="before")
+    @field_validator(*MODEL_FIELDS, "allowed_hosts", "dev_origins", mode="before")
     @classmethod
     def _split_csv(cls, value: Any) -> Any:
         if isinstance(value, str):
