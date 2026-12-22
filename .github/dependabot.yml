@@ -29,3 +29,15 @@ updates:
     cooldown:
       default-days: 14
     open-pull-requests-limit: 5
+
+  # The pinned Codex CLI of `make codex-check`.
+  - package-ecosystem: npm
+    directory: /plugins/fde-harness-codex/ci
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/London
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5

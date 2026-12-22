@@ -1,0 +1,8 @@
+{
+  "name": "fde-harness-codex-ci",
+  "private": true,
+  "description": "Pinned Codex CLI for `make codex-check`. Never logs in and never calls a model.",
+  "devDependencies": {
+    "@openai/codex": "0.174.0"
+  }
+}

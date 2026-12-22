@@ -10,7 +10,11 @@ import yaml
 ROOT = Path(__file__).parents[1]
 MIN_COOLDOWN_DAYS = 14
 # Every manifest in the repo must be watched; add a row when a new kind appears.
-MANIFESTS = {"github-actions": [".github/workflows"], "uv": ["uv.lock"]}
+MANIFESTS = {
+    "github-actions": [".github/workflows"],
+    "uv": ["uv.lock"],
+    "npm": ["package.json", "package-lock.json"],
+}
 
 
 def _updates() -> list[dict[str, Any]]:
