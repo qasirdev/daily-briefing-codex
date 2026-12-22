@@ -218,6 +218,11 @@ class Proposal(Base):
     status: Mapped[str] = mapped_column(
         String(10), default="proposed", server_default=sql_text("'proposed'")
     )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What it acted on, and the whole task before and after: all that undo needs.
+    target_id: Mapped[str | None] = mapped_column(String(36))
+    before: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    after: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 def include_app_object(

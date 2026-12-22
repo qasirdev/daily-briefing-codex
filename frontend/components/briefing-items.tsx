@@ -1,12 +1,5 @@
-import type { Briefing, Source } from "@/lib/schema";
-import { clock } from "@/lib/time";
-
-function sourceText(source: Source, tz: string): string {
-  const name = source.title || "a deleted entry";
-  const kind = source.kind === "task" ? "task" : "meeting";
-  const when = source.starts_at ? ` at ${clock(source.starts_at, tz)}` : "";
-  return `${name} (${kind}${when})`;
-}
+import type { Briefing } from "@/lib/schema";
+import { sourceText } from "@/lib/words";
 
 /** Calendar and model text is only ever shown as text: no links, no formatting. */
 export function BriefingItems({ briefing, tz }: { briefing: Briefing; tz: string }) {

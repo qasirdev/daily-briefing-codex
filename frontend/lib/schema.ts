@@ -28,6 +28,19 @@ const block = z.object({
   text: z.string(),
 });
 
+const proposal = z.object({
+  id: z.guid(),
+  kind: z.enum(["create_task", "change_task", "finish_task", "remember"]),
+  task: source.nullable(),
+  text: z.string().nullable(),
+  due_date: z.iso.date().nullable(),
+  priority: z.number().nullable(),
+  reason: z.string(),
+  sources: z.array(source),
+  status: z.enum(["proposed", "applied", "rejected", "undone"]),
+  decided_at: time.nullable(),
+});
+
 const briefing = z.object({
   run_id: z.guid(),
   created_at: time,
@@ -36,6 +49,7 @@ const briefing = z.object({
   concerns: z.array(z.object({ category: z.string(), entry: z.string() })),
   items: z.array(item),
   blocks: z.array(block),
+  proposals: z.array(proposal),
 });
 
 const runSummary = z.object({
@@ -93,6 +107,7 @@ export const preferenceList = z.array(z.object({ id: z.guid(), text: z.string() 
 export type Source = z.infer<typeof source>;
 export type Item = z.infer<typeof item>;
 export type Concern = Briefing["concerns"][number];
+export type Proposal = z.infer<typeof proposal>;
 export type Block = z.infer<typeof block>;
 export type Briefing = z.infer<typeof briefing>;
 export type DayView = z.infer<typeof dayView>;

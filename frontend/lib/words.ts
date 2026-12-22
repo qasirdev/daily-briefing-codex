@@ -1,6 +1,7 @@
 /** What the server's codes mean to the person reading them. */
 import type { ApiError, Failure } from "./api";
-import type { Briefing, Concern, RunSummary } from "./schema";
+import type { Briefing, Concern, Proposal, RunSummary, Source } from "./schema";
+import { clock, longDay } from "./time";
 
 const FAILURES: Record<Exclude<Failure, "signed_out">, string> = {
   not_found: "There is nothing here. It may have been deleted.",
@@ -15,7 +16,13 @@ export function failureText(failure: Failure): string {
 }
 
 const CONFLICTS: Record<string, string> = {
-  preferences_full: "The list is full. Delete one to make room.",
+  preferences_full: "The list of preferences is full. Delete one to make room.",
+  not_current: "Only today’s published briefing can act. Nothing was changed.",
+  already_decided: "This was already decided. Nothing more was changed.",
+  task_missing: "That task no longer exists. Nothing was changed.",
+  not_applied: "There is nothing to undo.",
+  undo_expired: "Undo works for 24 hours. Change it by hand instead.",
+  changed_since: "The task was changed after that, so nothing was undone. Edit the task instead.",
 };
 const FIELDS: Record<string, string> = { due_date: "due date" };
 
@@ -82,6 +89,30 @@ export function concernText({ category, entry }: Concern, briefing: Briefing): s
       ? `Focus time for “${block.task.title}”`
       : "The whole plan";
   return `${about}: ${CONCERNS[category] ?? "a reviewer raised another concern."}`;
+}
+
+export function sourceText(source: Source, tz: string): string {
+  const name = source.title || "a deleted entry";
+  const kind = source.kind === "task" ? "task" : "meeting";
+  const when = source.starts_at ? ` at ${clock(source.starts_at, tz)}` : "";
+  return `${name} (${kind}${when})`;
+}
+
+/** What approving a suggestion does. */
+export function proposalText({ kind, task, text, due_date, priority }: Proposal): string {
+  const about = `“${task?.title || "a deleted task"}”`;
+  if (kind === "remember") return `Remember “${text}” for every plan`;
+  if (kind === "finish_task") return `Mark ${about} as done`;
+  const details = [
+    due_date && `due ${longDay(due_date)}`,
+    priority && `priority ${PRIORITIES[priority]?.toLowerCase()}`,
+  ];
+  const parts =
+    kind === "create_task"
+      ? [`Add the task “${text}”`, ...details]
+      : [text && `rename it to “${text}”`, ...details];
+  const list = parts.filter(Boolean).join(", ");
+  return kind === "create_task" ? list : `Change ${about}: ${list}`;
 }
 
 const STEPS: Record<string, string> = {
