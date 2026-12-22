@@ -22,12 +22,13 @@ from hook_secret_scan import (  # noqa: E402
     _substitutions,
     _tokens,
 )
+from shell_reader import WORD_END, Reader, substitution_bodies  # noqa: E402
 
 MAX_DEPTH = 8
 MAX_LENGTH = 200_000  # a hook that runs out of time blocks nothing
 MAX_WRAPPERS = 20
-# A control token may hold several marks, as in `);` or `<(`.
-MARKS = re.compile(r"[<>]\(|<<<|&>+|[<>][<>&|]*|\(|\)|`|\n|[;&|]+")
+MARKS = re.compile(r"<<<|&>+|[<>][<>&|]*|\(|\)|\n|[;&|]+")  # a token may hold several, as in `);`
+FILE_NUMBER = re.compile(r"\d+(?=[<>])")  # `2>`
 ASSIGNMENT = re.compile(r"^\w+(?:\[[^\]]*\])?\+?=")
 PREFIXES = {*KEYWORDS, "{", "}", "coproc"}
 # Wrappers start the program in their arguments. These options take the next word as a value.
@@ -74,41 +75,40 @@ class _Commands:
         self.done: list[list[str]] = []
         self.pipeline: list[list[str]] = []  # held back, as `a|b)` may be a `case` pattern
         self.words: list[str] = []
-        self.cases = 0  # open `case`s, in which a `)` ends a pattern
-        self.open: list[tuple[str, list[str], list[list[str]], int]] = []
-        self.redirect = ""
         self.inputs: list[str] = []
+        self.redirect = ""
+        self.cases = 0  # open `case`s, in which a `)` ends a pattern
+        self.outer: list[int] = []  # the same, for every open `(`
 
     def mark(self, mark: str) -> None:
-        if mark == "`" and self.open and self.open[-1][0] == "`":
-            self._close()
-        elif mark in {"(", "`", "<(", ">("}:
-            plain = mark == "(" and not (self.words and self.words[-1][-1:] == "$")
-            self.open.append(("group" if plain else mark, self.words, self.pipeline, self.cases))
-            self.words, self.pipeline, self.cases, self.redirect = [], [], 0, ""
+        if mark == "(":
+            self._next(ends=True)
+            self.outer.append(self.cases)
+            self.cases = 0
+        elif mark == ")" and self.cases:
+            self.words, self.pipeline = [], []
         elif mark == ")":
-            if self.open and self.open[-1][0] != "`" and not self.cases:
-                self._close()
-            else:
-                self.words, self.pipeline = [], []
+            self._next(ends=True)
+            self.cases = self.outer.pop() if self.outer else 0
         elif mark[0] in "<>" or mark.startswith("&>"):
             self.redirect = mark
-            if self.words and self.words[-1].isdigit():
-                self.words.pop()  # `2>`
         else:
             self._next(ends=mark not in {"|", "|&"})
 
     def word(self, word: str) -> None:
         starts = not self.words or (len(self.words) < 4 and set(self.words) <= PREFIXES)
+        if self.redirect:
+            if self.redirect == "<<<":
+                self.inputs.append(_Input(word))
+            self.redirect = ""
+            return
         if word == "case" and starts:
             self.cases += 1
+            self.done += self.pipeline
+            self.pipeline = []
         elif word == "esac" and (starts or (self.words[0] == "case" and self.words[-1] == "in")):
             self.cases = max(0, self.cases - 1)
-        if not self.redirect:
-            self.words.append(word)
-        elif self.redirect == "<<<":
-            self.inputs.append(_Input(word))
-        self.redirect = ""
+        self.words.append(word)
 
     def _next(self, ends: bool) -> None:
         self.redirect = ""
@@ -119,27 +119,57 @@ class _Commands:
             self.done += self.pipeline
             self.pipeline = []
 
-    def _close(self) -> None:
-        self._next(ends=True)
-        if self.cases:
-            raise ValueError("cannot follow this `case`")
-        kind, self.words, self.pipeline, self.cases = self.open.pop()
-        if kind == "group":
-            self._next(ends=False)  # what follows is a new command, as in `f() { ls; }`
-        else:
-            self.words.append("$")
-
     def finish(self) -> list[list[str]]:
-        while self.open:
-            self._close()
         self._next(ends=True)
-        if self.cases:
+        if self.cases or any(self.outer):
             raise ValueError("cannot follow this `case`")
         return self.done
 
 
 class _Input(str):
     """Text given to a command with `<<<`, which is not one of its arguments."""
+
+
+def _is_arithmetic(piece: str) -> bool:
+    """Is this `$((1<<2))`, and not a `$( (ls); (ls) )` written without the spaces?"""
+    if not (piece.startswith("$((") and piece.endswith("))")):
+        return False
+    depth = 0
+    for ch in piece[3:-2]:
+        depth += (ch == "(") - (ch == ")")
+        if depth < 0:
+            return False
+    return True
+
+
+def _lift(command: str) -> tuple[str, list[str]]:
+    """The command with a `$` for each unquoted substitution, and the code inside those.
+
+    This keeps `A=$(date)/x` one word, as it is for the shell.
+    """
+    reader = Reader(Reader(command).code())
+    out: list[str] = []
+    inside: list[str] = []
+    word_start = True
+    while reader.more():
+        number = FILE_NUMBER.match(reader.text, reader.i) if word_start else None
+        word_start = reader.text[reader.i] in WORD_END
+        if number:
+            reader.take(len(number.group()))
+        elif reader.at("\\") or reader.special():
+            out.append(reader.take(2))
+        elif reader.at("<(") or reader.at(">("):
+            reader.take(2)
+            inside.append(reader.code(")"))
+            out.append(" $ ")
+        elif (piece := reader.quoted()) is not None:
+            out.append(piece)
+        elif (piece := reader.substitution()) is not None:
+            inside += substitution_bodies(piece[3:-2] if _is_arithmetic(piece) else piece)
+            out.append("$")
+        else:
+            out.append(reader.take())
+    return "".join(out), inside
 
 
 def _simple_commands(tokens: list[str]) -> list[list[str]]:
@@ -224,6 +254,8 @@ def _unwrapped(words: list[str]) -> list[list[str]]:
         if code is not None:
             return [*found, ["eval", code]]
         words = _skip_options(rest, WRAPPER_VALUES[base])
+        if base == "env" and words[:1] == ["-"]:
+            words = words[1:]
         if base in {"timeout", "gtimeout"}:
             words = words[1:]
         elif base == "uv":
@@ -238,6 +270,10 @@ def _code_in(words: list[str]) -> list[str]:
     base = os.path.basename(words[0])
     if base == "eval":
         return [" ".join(words[2:] if words[1:2] == ["--"] else words[1:])]
+    if base == "watch":
+        return [" ".join(_skip_options(words[1:], WRAPPER_VALUES[base]))]
+    if base == "trap":
+        return words[1:2]
     if base not in SHELLS:
         return []
     at = _shell_code_index(words, 0)
@@ -258,7 +294,9 @@ def started(command: str) -> list[list[str]]:
             if code in seen:
                 continue
             seen.add(code)
-            tokens = _tokens(code)
+            text, lifted = _lift(code)
+            inner += lifted
+            tokens = _tokens(text)
             for token in tokens:
                 if not _is_control(token):
                     inner += _substitutions(token)

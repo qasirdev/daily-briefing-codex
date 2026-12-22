@@ -5,7 +5,8 @@ A fast, text-level check on Bash commands and on the file paths of a patch. It m
 (a harmless command that merely names `.env`). A word that is a symlink to such a file, seen
 from the session's folder, counts too. Accepted residuals: obfuscated names (`.e''nv`), variables
 and globs (`.e*`); a symlink reached after a `cd`; `op` started by a script, or by a program that
-`shell_programs` does not list as a wrapper (`npx`, `docker`, `ssh`, Python). The references-only
+`shell_programs` does not list as a wrapper (`npx`, `docker`, `ssh`, Python). Code given to a
+shell through a pipe or heredoc is only compared with a pattern. The references-only
 `.env` is the other layer: it holds no secret to leak.
 """
 
