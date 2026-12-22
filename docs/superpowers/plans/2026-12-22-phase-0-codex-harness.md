@@ -144,8 +144,7 @@ def test_patch_paths_reads_headers_only():
 
 | Command prefix | Decision |
 |---|---|
-| `gh pr view`, `gh pr checks`, `gh run view`, `gh run list` | allow |
-| `git push`, `gh pr create`, `gh pr merge`, `uv add` | prompt |
+| `git push`, `uv add`, `gh pr`, `gh run` (even reading: a URL argument can name any host) | prompt |
 | `git push --force`, `git push -f`, `git commit --no-verify`, `git config core.hooksPath` | forbidden |
 | `gh release`, `gh repo edit`, `gh secret` | forbidden |
 | `security find-generic-password`, `security find-internet-password`, `security dump-keychain`, `op` | forbidden |

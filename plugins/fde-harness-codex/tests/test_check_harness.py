@@ -25,6 +25,12 @@ def hooks(command: str, event: str = "PreToolUse") -> str:
     return json.dumps({"hooks": {event: [group]}})
 
 
+def stop(hook: dict[str, object], **group: object) -> str:
+    """One Stop hook, valid except for the given changes."""
+    entry = {"type": "command", "command": "x", **hook}
+    return json.dumps({"hooks": {"Stop": [{"hooks": [entry], **group}]}})
+
+
 def reported(root: Path) -> list[tuple[str, str]]:
     return [(str(p.path.relative_to(root)), p.message) for p in find_problems(root)]
 
@@ -88,6 +94,71 @@ def test_a_good_repo_and_an_empty_repo_pass(tmp_path: Path) -> None:
             hooks('python3 "${PLUGIN_ROOT}/scripts/gone.py"'),
             "starts a missing script scripts/gone.py",
         ),
+        (
+            ".codex/hooks.json",
+            hooks("python3 $(git rev-parse --show-toplevel)/gone.py"),
+            "starts a missing script gone.py",
+        ),
+        (".codex/hooks.json", '{"hooks": {"Stop": "x"}}', "Stop must be a list of groups"),
+        (
+            ".codex/hooks.json",
+            '{"hooks": {"Stop": ["x"]}}',
+            "Stop has a group without a hooks list",
+        ),
+        (".codex/hooks.json", '{"hooks": {"Stop": [{}]}}', "Stop has a group without a hooks list"),
+        (
+            ".codex/hooks.json",
+            '{"hooks": {"Stop": [{"hooks": []}]}}',
+            "Stop has a group without a hooks list",
+        ),
+        (
+            ".codex/hooks.json",
+            stop({}, matcher=5),
+            "Stop has a matcher that is not a regular expression",
+        ),
+        (
+            ".codex/hooks.json",
+            stop({}, matcher="("),
+            "Stop has a matcher that is not a regular expression",
+        ),
+        (
+            ".codex/hooks.json",
+            stop({"command": ""}),
+            "Stop has a hook without a command",
+        ),
+        (
+            ".codex/hooks.json",
+            stop({"type": "prompt"}),
+            "Stop has a hook whose type is not 'command'",
+        ),
+        *(
+            (
+                ".codex/hooks.json",
+                stop({"timeout": timeout}),
+                "Stop has a hook whose timeout is not a whole number of seconds",
+            )
+            for timeout in ("60", 0, True, 1.5)
+        ),
+        (
+            ".agents/skills/s/SKILL.md",
+            '---\nname: s\ndescription: "Use when\n---\n',
+            "line 3 is not a simple `key: text` line",
+        ),
+        (
+            ".agents/skills/s/SKILL.md",
+            "---\nname: s\ndescription: d\n[[[ :\n---\n",
+            "line 4 is not a simple `key: text` line",
+        ),
+        (
+            ".agents/skills/s/SKILL.md",
+            "---\nname: s\ndescription: Use when: never\n---\n",
+            "line 3 is not a simple `key: text` line",
+        ),
+        (
+            ".agents/skills/s/SKILL.md",
+            "---\nmetadata:\n  name: s\n  description: d\n---\n",
+            "line 3 is not a simple `key: text` line",
+        ),
         (".codex/fde-harness.json", "[]", "must be a JSON object"),
         ("plugins/p/.codex-plugin/plugin.json", '{"name": "p"}', "needs a non-empty version"),
         (
@@ -109,6 +180,14 @@ def test_each_defect_is_reported_with_its_path(
     write(tmp_path, rel, text)
     found = reported(tmp_path)
     assert (rel, message) in found, found
+
+
+@pytest.mark.parametrize(
+    "value", ['"Use when: testing"', "'It''s used here'", "Use it, often - ok"]
+)
+def test_simple_yaml_text_is_accepted(tmp_path: Path, value: str) -> None:
+    write(tmp_path, ".agents/skills/s/SKILL.md", f"---\nname: s\ndescription: {value}\n---\n")
+    assert find_problems(tmp_path) == []
 
 
 def test_cli_prints_the_path_and_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

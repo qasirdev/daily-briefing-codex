@@ -22,7 +22,8 @@ briefing that will be built with it (LangGraph agents; not started yet).
 ## Conventions
 - Python 3.12 through uv. Add dependencies with `uv add`; never edit `uv.lock` by hand.
   `uv` refuses releases younger than 14 days (standing rule 9).
-- Scripts under `plugins/` use only the standard library and stay Python 3.9 compatible.
+- Scripts under `plugins/` use only the standard library and stay Python 3.9 compatible. The few
+  that read TOML need 3.11 and say so; no hook does.
 - Hooks exit 0 to allow and 2 to block, with the reason on stderr. They never write to stdout.
   The commit guard blocks a commit it cannot work out. A missing or broken formatter never blocks.
   A test gate that cannot run exits 1, which only shows a message. Hooks run outside the

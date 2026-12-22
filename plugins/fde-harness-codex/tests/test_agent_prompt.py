@@ -83,3 +83,28 @@ def test_the_caller_must_say_which_version_to_trust(capsys: pytest.CaptureFixtur
     with pytest.raises(SystemExit) as stopped:
         main(["reviewer", "--root", str(REPO)])
     assert stopped.value.code == 2 and "--ref" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"name = ",
+        b'name = "reviewer"',
+        b'name = ["x"]\ndeveloper_instructions = "i"',
+        b'name = "reviewer"\ndeveloper_instructions = 5',
+        b'name = "reviewer"\ndeveloper_instructions = " "',
+        b'name = "\xff"',
+    ],
+)
+def test_a_malformed_agent_file_gives_one_clear_line(
+    tmp_path: Path, content: bytes, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_agent(tmp_path, "reviewer.toml", "reviewer", "strict")
+    (tmp_path / ".codex/agents/reviewer.toml").write_bytes(content)
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-q", "--no-gpg-sign", "-m", "base")
+    for source in (["--work-tree"], ["--ref", "HEAD"]):
+        assert main(["reviewer", "--root", str(tmp_path), *source]) == 1
+        captured = capsys.readouterr()
+        assert captured.out == "" and len(captured.err.splitlines()) == 1

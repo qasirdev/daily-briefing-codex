@@ -1,22 +1,6 @@
 # Command rules for Codex. They decide what may run outside its sandbox; the strictest match wins.
 # There is deliberately no allow rule for `make check`: it would run repo code outside the sandbox.
 
-# Read-only GitHub queries may run without asking.
-prefix_rule(
-    pattern = ["gh", "pr", ["view", "checks"]],
-    decision = "allow",
-    justification = "Reading pull requests changes nothing.",
-    match = ["gh pr view 7", "gh pr checks 7"],
-    not_match = ["gh pr merge 7"],
-)
-prefix_rule(
-    pattern = ["gh", "run", ["view", "list"]],
-    decision = "allow",
-    justification = "Reading workflow runs changes nothing.",
-    match = ["gh run list"],
-    not_match = ["gh run rerun 7"],
-)
-
 # Anything that leaves this machine or changes dependencies needs a person.
 prefix_rule(
     pattern = ["git", "push"],
@@ -26,11 +10,11 @@ prefix_rule(
     not_match = ["git status"],
 )
 prefix_rule(
-    pattern = ["gh", "pr", ["create", "merge"]],
+    pattern = ["gh", ["pr", "run"]],
     decision = "prompt",
-    justification = "Publishes or merges work.",
-    match = ["gh pr create", "gh pr merge 7"],
-    not_match = ["gh pr view 7"],
+    justification = "Contacts whatever host its arguments name, even to read.",
+    match = ["gh pr create", "gh pr merge 7", "gh pr view 7", "gh run list"],
+    not_match = ["gh repo view"],
 )
 prefix_rule(
     pattern = ["uv", "add"],
