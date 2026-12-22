@@ -8,6 +8,7 @@ Spec: `specs/007-dashboard.md`. API: `specs/006-json-api.md`.
 ## Owns
 
 - `app/`: one folder per page. Pages are static files, so a run's id is in the query.
+- `e2e/`: tests in a real browser. `lib/use-change.ts`: sends one change at a time.
 - `components/`: `shell.tsx` (sign-in, navigation), one file per screen, `day-strip.tsx`.
 - `lib/schema.ts`: the API's replies in Zod. `lib/api.ts`: the only place that calls `fetch`.
 - `lib/words.ts`: what server codes mean in plain English. `lib/testing.tsx`: a stand-in server.
@@ -27,6 +28,7 @@ Spec: `specs/007-dashboard.md`. API: `specs/006-json-api.md`.
 ## Commands
 
 - `make dashboard`: lint, types, tests and build. `make serve` then serves the build.
+- `make browser`: tests in `e2e/` against the demo (`specs/015-demo.md`). Needs `make db-up`.
 - `make dashboard-dev`: live reload on port 3010. Set `DEV_ORIGINS=http://localhost:3010`.
 
 ## Learnings

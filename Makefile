@@ -1,4 +1,4 @@
-.PHONY: check dashboard dashboard-dev lint typecheck test context pinned harness codex-check setup db-up db-down test-db migrate run serve check-models eval feedback demo-local
+.PHONY: check dashboard dashboard-dev lint typecheck test context pinned harness codex-check setup db-up db-down test-db migrate run serve check-models eval feedback demo-local browser
 
 check: lint typecheck test context pinned harness dashboard
 
@@ -67,6 +67,10 @@ eval:
 # Counts only: how many items you marked useful in the last 30 days.
 feedback:
 	uv run python -m backend.app.cli feedback
+
+# Drives the built dashboard in a real browser, against the demo's data.
+browser: dashboard
+	cd frontend && npx playwright install chromium --only-shell && npm run browser
 
 # The dashboard with invented data on http://localhost:8000. No accounts, no keys.
 demo-local: dashboard db-up
