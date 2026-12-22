@@ -2,7 +2,7 @@
 
 A personal daily briefing built from your tasks and calendar, inside a **Codex-native harness**: `AGENTS.md` rules, skills, agents, command rules, hooks and an installable plugin.
 
-> **Status: phase 0 of 4.** The harness works and is checked in CI. The app so far is one small feature, the briefing schedule. The next phases add the briefing itself.
+> **Status: phase 1 of 4.** One planner agent writes a cited briefing, which you read in the browser. The next phases add independent reviewer agents, actions you approve, and delivery.
 
 ## The harness
 
@@ -32,7 +32,7 @@ codex plugin add fde-harness-codex@qasirdev-codex-tools
 
 | Command | Proves |
 |---|---|
-| `make check` | Lint, types, tests, size limits for `AGENTS.md`, pinned Actions, well-formed harness files |
+| `make check` | Lint, types, tests, size limits for `AGENTS.md`, pinned Actions, well-formed harness files, and the dashboard's own lint, types, tests and build |
 | `make codex-check` | The real Codex CLI, logged out, loads the rules, agents and skills, gives the expected decision for each sample command, and installs the plugin into an empty home |
 | CI | Both of the above, a secret scan, a dependency audit and a software bill of materials |
 
@@ -42,7 +42,7 @@ codex plugin add fde-harness-codex@qasirdev-codex-tools
 - "Read-only" agents are told not to write. Codex does not enforce that from an agent file.
 
 ## Set up
-Needs [uv](https://docs.astral.sh/uv/), [gitleaks](https://github.com/gitleaks/gitleaks) and Node 20 or later.
+Needs [uv](https://docs.astral.sh/uv/), [gitleaks](https://github.com/gitleaks/gitleaks) and Node 24.15 or later.
 
 ```bash
 uv sync

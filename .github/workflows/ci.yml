@@ -32,6 +32,11 @@ jobs:
         with:
           persist-credentials: false # nothing later needs the token (rule 12)
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.14.0
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - run: uv sync --locked
       - run: make check
 
@@ -59,6 +64,8 @@ jobs:
       - run: uv export --locked --format requirements-txt --no-emit-project > req.txt
       # Without --disable-pip it resolves again, and audits packages the lock file leaves out.
       - run: uv run --locked pip-audit -r req.txt --strict --disable-pip
+      - run: npm audit --package-lock-only --audit-level=high
+        working-directory: frontend
       # syft from a pinned, checksum-verified release with retries.
       - name: Install syft
         shell: bash

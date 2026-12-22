@@ -1,0 +1,74 @@
+@import "tailwindcss";
+@import "@fontsource-variable/atkinson-hyperlegible-next";
+
+/* Solid means fixed (a meeting, something observed); dashed means proposed by the planner. */
+@theme {
+  --font-sans: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+  --color-mist: #e9eff4;
+  --color-sheet: #fbfdfe;
+  --color-ink: #14243a;
+  --color-slate: #4a5c73;
+  --color-line: #c3d0dc;
+  --color-harbour: #1f5380;
+  --color-marigold: #f3b73e;
+  --color-ochre: #7a4d00;
+  --color-sand: #f0e2c3;
+  --color-brick: #9c2f2a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --color-mist: #101c2b;
+    --color-sheet: #182739;
+    --color-ink: #e6eef6;
+    --color-slate: #a6b7c9;
+    --color-line: #33475e;
+    --color-harbour: #8fc1ec;
+    --color-marigold: #d79a1f;
+    --color-ochre: #f2c76a;
+    --color-sand: #41371f;
+    --color-brick: #f3a29c;
+  }
+}
+
+@layer base {
+  body {
+    @apply bg-mist text-ink font-sans text-[1.0625rem] leading-relaxed;
+  }
+  h1 {
+    @apply text-4xl leading-tight font-bold tracking-tight text-balance;
+  }
+  h2 {
+    @apply text-xl leading-snug font-bold;
+  }
+  a {
+    @apply text-harbour underline underline-offset-4;
+  }
+  :focus-visible {
+    @apply outline-harbour outline-3 outline-offset-2;
+  }
+}
+
+@layer components {
+  .button {
+    @apply bg-harbour text-sheet min-h-11 cursor-pointer rounded-md px-4 font-bold;
+  }
+  .button-quiet {
+    @apply border-slate text-ink min-h-11 cursor-pointer rounded-md border px-3;
+  }
+  .button:disabled,
+  .button-quiet:disabled {
+    @apply cursor-default opacity-60;
+  }
+  .field {
+    @apply border-slate bg-sheet min-h-11 w-full rounded-md border px-3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

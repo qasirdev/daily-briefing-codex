@@ -30,9 +30,11 @@ updates:
       default-days: 14
     open-pull-requests-limit: 5
 
-  # The pinned Codex CLI of `make codex-check`.
+  # The dashboard, and the pinned Codex CLI of `make codex-check`.
   - package-ecosystem: npm
-    directory: /plugins/fde-harness-codex/ci
+    directories:
+      - /frontend
+      - /plugins/fde-harness-codex/ci
     schedule:
       interval: weekly
       day: monday

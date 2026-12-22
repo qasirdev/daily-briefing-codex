@@ -153,6 +153,14 @@ def test_unknown_address_is_a_plain_404(app: FastAPI) -> None:
     assert browser(app).get("/api/nothing").json() == {"error": "not_found"}
 
 
+def test_unknown_api_address_is_json_with_a_dashboard_too(tmp_path: Path) -> None:
+    for name in ("index.html", "404.html"):
+        (tmp_path / name).write_text("<p>Page</p>")
+    client = browser(web_app(make_sessionmaker(make_engine(NOWHERE)), tmp_path))
+    assert client.get("/api/nothing").json() == {"error": "not_found"}
+    assert client.get("/nothing").text == "<p>Page</p>"
+
+
 def test_pages_may_run_only_their_own_scripts(tmp_path: Path) -> None:
     inline = "self.x=1"
     page = f'<script src="/a.js" async=""></script><script id="n">{inline}</script><p>Hello</p>'
