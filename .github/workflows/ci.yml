@@ -21,6 +21,9 @@ jobs:
 
   secrets:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read # gitleaks-action lists the PR's commits; needed on a private repo
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,7 +41,7 @@ jobs:
           persist-credentials: false # a repo script runs next; it never needs the token (rule 12)
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv export --locked --format requirements-txt --no-hashes --no-emit-project > req.txt
-      - run: uvx --python 3.12 pip-audit -r req.txt --strict
+      - run: uv run --locked pip-audit -r req.txt --strict
       # syft from a pinned, checksum-verified release with retries.
       - name: Install syft
         shell: bash

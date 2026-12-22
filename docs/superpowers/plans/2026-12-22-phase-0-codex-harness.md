@@ -65,20 +65,20 @@ def test_chain_over_32_kib_is_reported(tmp_path):
     sub = tmp_path / "a"; sub.mkdir()
     (sub / "AGENTS.md").write_text("y" * 13_000)
     [v] = find_violations(tmp_path)
-    assert v.path == sub / "AGENTS.md" and v.reason == "AGENTS.md chain over 32768 bytes"
+    assert (v.path, v.size, v.limit) == (sub / "AGENTS.md", 33_000, 32_768)
 
 def test_limits_are_80_root_and_60_nested(tmp_path):
     (tmp_path / "AGENTS.md").write_text("l\n" * 81)
     sub = tmp_path / "a"; sub.mkdir()
     (sub / "AGENTS.md").write_text("l\n" * 61)
-    assert [(v.lines, v.limit) for v in find_violations(tmp_path)] == [(81, 80), (61, 60)]
+    assert [(v.size, v.limit) for v in find_violations(tmp_path)] == [(81, 80), (61, 60)]
 ```
 
 - [ ] **Step 5: Run** `uv run pytest -k context_budget`. Expected: the chain test fails.
 - [ ] **Step 6: Port `check_context_budget.py`,** removing the `CLAUDE.md` and `.claude/rules` handling and adding the chain check.
 - [ ] **Step 7: Write root `AGENTS.md`** (80 lines at most): purpose, repo map, commands, conventions, build loop, secrets, off-limits files. Map only what exists.
 - [ ] **Step 8: Write CI** with jobs `check`, `secrets` and `supply-chain`, ported from `SRC` without Postgres. Dependabot covers `github-actions` and `uv` weekly with a 14-day cooldown.
-- [ ] **Step 9: Run** `make setup && make check`. Expected: exit 0. Then stage a fake key in a temporary file and confirm that the commit is refused.
+- [ ] **Step 9: Run** `make setup && make check`. Expected: exit 0. The hook's refusal paths are proven by its unit tests, so no fake secret is ever committed.
 - [ ] **Step 10: Commit** `chore: agent-ready repo foundation`, open the pull request, review, merge.
 
 ### Task 2: Hook scripts for Codex events

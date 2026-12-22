@@ -8,11 +8,17 @@ dependencies = []
 [dependency-groups]
 dev = [
     "mypy",
+    "pip-audit",
     "pytest",
     "pyyaml",
     "ruff",
     "types-pyyaml",
 ]
+
+# Standing rule 9: never lock a release younger than 14 days. For an urgent security fix,
+# exempt that one package with `exclude-newer-package`.
+[tool.uv]
+exclude-newer = "14 days"
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "plugins/fde-harness-codex/tests"]

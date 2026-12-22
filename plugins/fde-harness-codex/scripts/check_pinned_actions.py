@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 USES = re.compile(r"""^\s*(?:-\s+)?uses:\s*(?P<value>.*)$""")
+# Any other way to spell the key (quoted, `{uses: ...}`, `uses :`) is reported, not parsed.
+USES_KEY = re.compile(r"""(?:^|[\s{,"'-])uses["']?\s*:(?:\s|$)""")
 SHA_REF = re.compile(r"@[0-9a-f]{40}$")
 DOCKER_DIGEST = re.compile(r"^docker://\S+@sha256:[0-9a-f]{64}$")
 
@@ -46,11 +48,12 @@ def find_unpinned(workflows_dir: Path) -> list[Unpinned]:
         text = path.read_text(encoding="utf-8", errors="replace")
         for number, line in enumerate(text.splitlines(), start=1):
             match = USES.match(line)
-            if not match:
-                continue
-            ref = _extract_ref(match.group("value"))
-            if ref and not _is_pinned(ref):
-                found.append(Unpinned(path, number, ref))
+            ref = _extract_ref(match.group("value")) if match else ""
+            if ref:
+                if not _is_pinned(ref):
+                    found.append(Unpinned(path, number, ref))
+            elif USES_KEY.search(line) and not line.lstrip().startswith("#"):
+                found.append(Unpinned(path, number, line.strip()))
     return found
 
 

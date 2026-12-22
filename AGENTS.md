@@ -1,7 +1,7 @@
 # daily-briefing-codex
 
-A personal daily briefing: LangGraph agents read tasks and a calendar, and write a cited plan.
-The repo is also the home of `fde-harness-codex`, a Codex-native harness and plugin.
+The home of `fde-harness-codex`, a Codex-native harness and plugin, and of a personal daily
+briefing that will be built with it (LangGraph agents; not started yet).
 
 ## Repo map
 - `specs/`: one spec per feature; `specs/000-standing-rules.md` applies to everything
@@ -18,6 +18,7 @@ The repo is also the home of `fde-harness-codex`, a Codex-native harness and plu
 
 ## Conventions
 - Python 3.12 through uv. Add dependencies with `uv add`; never edit `uv.lock` by hand.
+  `uv` refuses releases younger than 14 days (standing rule 9).
 - Scripts under `plugins/` use only the standard library and stay Python 3.9 compatible.
 - Tests sit beside the code they cover. Write the failing test first.
 - GitHub Actions are pinned to a commit SHA, with the version in a comment.

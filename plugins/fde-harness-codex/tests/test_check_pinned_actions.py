@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from check_pinned_actions import find_unpinned
 
 SHA = "a" * 40
@@ -81,3 +82,24 @@ def test_cli_exit_codes_and_message(tmp_path: Path) -> None:
         timeout=30,
     )
     assert missing.returncode == 0
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "- {uses: x/y@v1}",
+        '- "uses": x/y@v1',
+        "- uses : x/y@v1",
+        f"- {{name: a, uses: x/y@{SHA}}}",
+        "- uses:",
+    ],
+)
+def test_other_spellings_of_uses_fail_closed(tmp_path: Path, line: str) -> None:
+    (tmp_path / "a.yml").write_text(f"steps:\n  {line}\n")
+    assert [(u.line, u.ref) for u in find_unpinned(tmp_path)] == [(2, line)]
+
+
+@pytest.mark.parametrize("line", ["# uses: x/y@v1", "- run: echo reuses: x", "- name: abuses"])
+def test_lines_without_a_uses_key_pass(tmp_path: Path, line: str) -> None:
+    (tmp_path / "a.yml").write_text(f"steps:\n  {line}\n")
+    assert find_unpinned(tmp_path) == []
