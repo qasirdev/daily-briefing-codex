@@ -263,7 +263,7 @@ def test_args_not_cut_at_git_token(cmd: str, hooks: Path, tmp_path: Path) -> Non
 
 
 def test_unparseable_nested_commit_blocks(hooks: Path, tmp_path: Path) -> None:
-    code, err = run("eval \"git commit -n -m \\$'a\\'b'\"", Env(str(hooks), tmp_path))
+    code, err = run('eval "git commit -n -m \\$\'ab"', Env(str(hooks), tmp_path))
     assert code == 2
     assert "simpler form" in err
 

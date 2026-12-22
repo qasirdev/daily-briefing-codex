@@ -368,3 +368,103 @@ def test_an_unexpected_error_blocks_a_commit(repo: Path, monkeypatch: pytest.Mon
     code, err = guard("git commit -m x", repo)
     assert code == 2 and "could not check" in err
     assert guard("ls", repo) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git config --unse core.hooksPath",
+        "git config --unset-al core.hooksPath",
+        "timeout 60 bash <<'EOF'\ngit commit --no-verify -m x\nEOF",
+        "docker exec -i box bash <<EOF\ngit commit --no-verify -m x\nEOF",
+        "true && A=1\ncd {repo}\ngit commit -m x",
+    ],
+)
+def test_abbreviated_flags_and_wrapped_interpreters_are_blocked(
+    cmd: str, repo: Path, unguarded: Path
+) -> None:
+    where = unguarded if "{repo}" in cmd else repo
+    allowed = "{repo}" in cmd  # the `cd` surely runs, so the guarded repo is the one checked
+    assert (guard(cmd.replace("{repo}", str(repo)), where)[0] == 0) is allowed
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git config --local core.hooksPath",
+        "git config --type=path core.hooksPath",
+        "git config --show-origin core.hooksPath",
+        "uv run python - <<'EOF'\nprint('hello')\nEOF",
+    ],
+)
+def test_scoped_reads_and_plain_scripts_are_allowed(cmd: str, repo: Path) -> None:
+    assert guard(cmd, repo) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        # `#` inside quotes inside `"$( )"` is text, not a comment.
+        'git commit -m "$(printf "fix: x\\n\\nCloses #12")" --no-verify',
+        'git commit -m "$(echo "Fix #12")" -n && git push',
+        'git commit -m "$(printf "%s\\n" "fix (#12)")" --no-verify',
+        'echo "$(git log -1 --format="%h # %s")"; git commit --no-verify -m x',
+        'echo "$(date +"%F # %T")" && git config core.hooksPath /dev/null',
+        "git commit -m $'fix: don\\'t x\\n\\nFixes #12' --no-verify",
+        "echo \\ # x; git commit -n -m x",
+        "echo ${x:-a # b}; git commit -n -m x",
+        # `<<` that starts no heredoc.
+        "# use <<EOF here\ngit commit --no-verify -m x\ncat <<EOF\nx\nEOF",
+        "echo '<<EOF'\ngit commit --no-verify -m x\ncat <<EOF\nx\nEOF",
+        "x=$((1<<n))\ngit commit --no-verify -m x\nn",
+        # Delimiters and bodies read as the shell does.
+        "cat <<E'O'F\nx\nEOF\ngit commit --no-verify -m x",
+        "cat <<EOF-1\nx\nEOF-1\ngit commit --no-verify -m x",
+        "cat <<EOF\na\\\nEOF\n$(git commit -n)\nEOF",
+        'cat <<EOF\n"`git commit -n`"\nEOF',
+        "if bash <<EOF\ngit commit --no-verify -m x\nEOF\nthen true; fi",
+        # Other ways to write the same words.
+        "git commit $'\\x2dn' -m x",
+        "git commit $'--no-verify' -m x",
+        'echo "\\\\$(git commit -n)"',
+        'echo "`git commit -m \\"a # b\\" -n`"',
+        'echo "${x:-$(git commit -n)}"',
+        "sudo -u me git $(echo commit) -n",
+    ],
+)
+def test_nested_quotes_and_heredocs_hide_nothing(cmd: str, repo: Path) -> None:
+    assert guard(cmd, repo)[0] == 2
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        'MSG="$(printf "Closes #12")" && cd {bad} && git commit -m "$MSG"',
+        "false && cd {good} && X=1\ngit commit -m x",
+        "sudo -u me git -C $X unknown-alias",
+    ],
+)
+def test_moves_after_nested_quotes_and_assignments(cmd: str, repo: Path, unguarded: Path) -> None:
+    where = unguarded if "{good}" in cmd else repo
+    text = cmd.replace("{bad}", str(unguarded)).replace("{good}", str(repo))
+    assert guard(text, where)[0] == 2
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "for c in status log; do git $c; done",
+        "git $FLAGS status",
+        'git "$@"',
+        'git commit -m "$(printf "fix: x\\n\\nCloses #12")"',
+        'git commit -m "$(printf "%s\\n" "it\'s (#12)")" && git push',
+        "git commit -m $'fix: don\\'t x\\n\\nFixes #12 -n'",
+        'git commit -m "$(cat <<\'EOF\'\nfix: it\'s (#12) "now"\n\nCloses #12 :)\nEOF\n)"',
+        "git commit -m 'x' # don't use -n",
+        "x=$((1 << 2)) && git commit -m x",
+        'git commit -m "$((1 << 2)) things"',
+        "cd $X && brew install git gh",
+    ],
+)
+def test_ordinary_nested_quotes_are_allowed(cmd: str, repo: Path) -> None:
+    assert guard(cmd, repo) == (0, "")

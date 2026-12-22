@@ -13,6 +13,7 @@ shell, the arguments of `eval`, and `$(git ...)` / backtick substitutions. Text 
 Accepted over-blocks: a pipe into an interpreter or `xargs` in a command that also names `git`
 and `commit`, and a commit (or a subcommand that might be an alias for one) after a `cd` that the
 shell may skip or undo (see `Moves`), or in a folder only the shell can work out (`cd $X`).
+Accepted gap: a subcommand glued together by the shell, as in `git ${x}mit`.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from typing import TextIO
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from hooklib import Runner, default_runner, payload_cwd, read_payload  # noqa: E402
+from shell_reader import Reader, substitution_bodies  # noqa: E402
 
 GIT_TIMEOUT_S = 5.0
 MAX_DEPTH = 5
@@ -42,9 +44,13 @@ SHELLS = {"sh", "bash", "zsh", "dash"}
 INTERPRETERS = {*SHELLS, "ksh", "fish", "busybox", "python", "python3", "perl", "node", "xargs"}
 WRAPPERS = {"sudo", "env", "command", "exec", "nohup", "time"}
 REDIRECT_CHARS = set("<>&|")
-RUNNERS = {
-    "!", "caffeinate", "do", "elif", "else", "find", "if", "nice", "npx", "stdbuf", "then",
-    "timeout", "until", "uv", "watch", "while", "xargs",
+RUNNERS = {  # start the program named in their arguments
+    "!", "caffeinate", "do", "docker", "elif", "else", "find", "if", "kubectl", "nice", "npx",
+    "podman", "ssh", "stdbuf", "then", "timeout", "until", "uv", "watch", "while", "xargs",
+}  # fmt: skip
+NAMES_ONLY = {  # `git` in their arguments is a name or text (`-v` is `command -v git`)
+    "-v", "-V", "apk", "apt", "apt-get", "brew", "cat", "dnf", "echo", "grep", "head", "ls", "man",
+    "mkdir", "npm", "pip", "printf", "rg", "tail", "test", "touch", "type", "whereis", "which",
 }  # fmt: skip
 COMPOUND = {"if", "then", "elif", "else", "while", "until", "for", "do", "case", "function"}
 SHELL_VALUE_OPTIONS = {"--rcfile", "--init-file"}
@@ -66,6 +72,10 @@ BUILTINS = {
     "write-tree",
 }  # fmt: skip
 CONFIG_GET_FLAGS = {"--get", "--get-all", "--get-regexp", "--list", "-l"}
+CONFIG_READ_FLAG = re.compile(
+    r"^(?:--(?:global|local|system|worktree|show-origin|show-scope|show-names|name-only|null"
+    r"|includes|no-includes|bool|int|path|type=.*|file=.*|default=.*)|-z)$"
+)
 CONFIG_VERBS = {"set", "unset", "edit", "rename-section", "remove-section"}
 CONFIG_WRITE_FLAGS = {
     "--add", "--replace-all", "--unset", "--unset-all", "--rename-section", "--remove-section",
@@ -84,11 +94,6 @@ ENV_DANGER = re.compile(
     r"^(GIT_CONFIG[A-Z_]*|GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|EXEC_PATH))="
 )
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-HEREDOC_OP = re.compile(
-    r"(?<!<)<<(?!<)(?P<dash>-?)[ \t]*"
-    r"(?:(['\"])(?P<q>[^'\"\n]+)\2|\\(?P<e>[A-Za-z_]\w*)|(?P<w>[A-Za-z_]\w*))"
-)
-HEREDOC_PLACEHOLDER = "<<< __HEREDOC__"
 FORWARDS_ARGS = re.compile(r"\$(?:[@*1-9]|\{[@*1-9]\})")
 SECTION_OPS = {"--rename-section", "--remove-section", "rename-section", "remove-section"}
 PROTECTED_SECTIONS = {"alias", "include", "includeif", "core"}
@@ -215,43 +220,45 @@ class Quoted(str):
 
 
 # Stand-ins (private-use characters) while shlex splits the command: one set for quoted
-# punctuation, one for a `$` or backtick that single quotes or a backslash turn into plain text.
-HIDE = {ord(ch): 0xE000 + n for n, ch in enumerate(PUNCTUATION + "{}")}
+# punctuation, one for a `$` or backtick that quoting turns into plain text.
+HIDE = {ord(ch): 0xE000 + n for n, ch in enumerate(PUNCTUATION + "{}'\"\\")}
 PLAIN = {ord("$"): 0xE100, ord("`"): 0xE101}
+TEXT = {**HIDE, **PLAIN}
 SHOW = {hidden: ch for table in (HIDE, PLAIN) for ch, hidden in table.items()}
 BLANK = {hidden: " " for hidden in PLAIN.values()}
 
 
-def _hide_quoted(command: str) -> str:
-    """Swap quoted or escaped punctuation for its stand-in, and drop comments."""
+def _hide_quoted(code: str) -> str:
+    """Swap quoted or escaped punctuation for its stand-in, so that shlex only splits words."""
+    reader = Reader(code)
     out: list[str] = []
-    quote = ""
-    i = 0
-    while i < len(command):
-        ch = command[i]
-        following = command[i + 1 : i + 2]
-        if ch == "\\" and quote != "'" and following:
-            i += 2
-            if following == "\n":
-                continue  # a line continuation
-            plain = following.translate({**HIDE, **PLAIN})
-            if quote and following not in "$`":
-                plain = ch + plain
-            elif plain == following:
-                plain = ch + following
-            out.append(plain)
+    while reader.more():
+        if reader.at("\\"):
+            escaped = reader.take(2)
+            hidden = escaped[1:].translate(TEXT)
+            out.append(escaped if hidden == escaped[1:] else hidden)
             continue
-        if ch == "#" and not quote and (i == 0 or command[i - 1] in " \t\n;&|()"):
-            end = command.find("\n", i)
-            i = len(command) if end < 0 else end
-            continue
-        if ch == quote:
-            quote = ""
-        elif not quote and ch in "'\"":
-            quote = ch
-        table = {**HIDE, **PLAIN} if quote == "'" else HIDE if quote else {}
-        out.append(ch.translate(table))
-        i += 1
+        text = reader.quoted()
+        if text is None:
+            out.append(reader.take())
+        elif text[0] == "'":
+            out.append(f"'{text[1:-1].translate(TEXT)}'")
+        else:
+            out.append(f'"{_hide_double(text[1:-1])}"')
+    return "".join(out)
+
+
+def _hide_double(text: str) -> str:
+    reader = Reader(text)
+    out: list[str] = []
+    while reader.more():
+        code = reader.substitution()
+        if code is not None:
+            out.append(code.translate(HIDE))
+        elif reader.at("\\") and reader.text[reader.i + 1 : reader.i + 2] in set('$`"\\'):
+            out.append(reader.take(2)[1:].translate(TEXT))
+        else:
+            out.append(reader.take().translate(TEXT))
     return "".join(out)
 
 
@@ -289,48 +296,9 @@ def _fallback(command: str) -> bool:
     )
 
 
-def _strip_heredocs(command: str) -> str:
-    """Replace heredoc bodies with a here-string placeholder. They are data, except for the
-    substitutions in the body of an unquoted delimiter, which are kept as commands.
-
-    The rest of the operator's line is kept (it is still code); the operator becomes
-    `<<< __HEREDOC__` so a heredoc fed to an interpreter is still seen as fed input.
-    """
-    pos = 0
-    while m := HEREDOC_OP.search(command, pos):
-        delim = m.group("q") or m.group("e") or m.group("w")
-        eol = command.find("\n", m.end())
-        if eol < 0:
-            break
-        body_start = eol + 1
-        end = -1
-        cursor = body_start
-        while cursor <= len(command):
-            nl = command.find("\n", cursor)
-            line_end = len(command) if nl < 0 else nl
-            line = command[cursor:line_end]
-            if (line.lstrip("\t") if m.group("dash") else line) == delim:
-                end = line_end
-                break
-            if nl < 0:
-                break
-            cursor = nl + 1
-        if end < 0:
-            pos = m.end()
-            continue
-        head = command[: m.start()] + HEREDOC_PLACEHOLDER + command[m.end() : eol]
-        if m.group("w"):
-            body = command[body_start:cursor]
-            head += "".join(f"\n$({code})" for code in _substitutions(body))
-        command = head + command[end:]
-        pos = len(command[: m.start()]) + len(HEREDOC_PLACEHOLDER)
-    return command
-
-
 def _tokens(command: str) -> list[str]:
-    command = _strip_heredocs(command)
-    command = command.replace("\\\r\n", " ")
-    lex = shlex.shlex(_hide_quoted(command), posix=True, punctuation_chars=PUNCTUATION)
+    code = Reader(command).code()
+    lex = shlex.shlex(_hide_quoted(code), posix=True, punctuation_chars=PUNCTUATION)
     lex.whitespace_split = True
     lex.whitespace = " \t\r"
     lex.commenters = ""
@@ -352,40 +320,15 @@ def _shell_code_index(tokens: list[str], i: int) -> int | None:
             continue
         if re.match(r"^[-+][A-Za-z]+$", t):
             saw_c = saw_c or (t[0] == "-" and "c" in t)
-            j += t.count("o") + t.count("O")  # each takes a value, as in `-euo pipefail`
+            # Each `o` takes a value, as in `-euo pipefail`; an `O` does so only in bash.
+            j += t.count("o") + (t.count("O") if _base(tokens[i]) in {"bash", "sh"} else 0)
         j += 1
     return j if saw_c and j < len(tokens) else None
 
 
 def _substitutions(tok: str) -> list[str]:
     """Bodies of every `$(...)` (balanced) and backtick substitution anywhere in a token."""
-    bodies: list[str] = []
-    tok = tok.live if isinstance(tok, Quoted) else tok
-    i, n = 0, len(tok)
-    while i < n:
-        if tok[i] == "\\":
-            i += 2
-        elif tok.startswith("$(", i):
-            depth, j = 1, i + 2
-            while j < n and depth:
-                if tok[j] == "\\":
-                    j += 1
-                elif tok[j] == "(":
-                    depth += 1
-                elif tok[j] == ")":
-                    depth -= 1
-                j += 1
-            bodies.append(tok[i + 2 : j - 1 if depth == 0 else n])
-            i = j
-        elif tok[i] == "`":
-            j = i + 1
-            while j < n and tok[j] != "`":
-                j += 2 if tok[j] == "\\" else 1
-            bodies.append(tok[i + 1 : min(j, n)])
-            i = j + 1
-        else:
-            i += 1
-    return bodies
+    return substitution_bodies(tok.live if isinstance(tok, Quoted) else tok)
 
 
 def _substitution_end(tokens: list[str], i: int) -> int | None:
@@ -504,32 +447,35 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
     tokens = _tokens(command)
     out = Parsed()
     first: str | None = None  # command word of the current simple command
-    piped = False
+    fed = interpreter = False  # is it given input, and does it run its input as code?
     target = False
     where = Moves(cds)
     i = 0
     while i < len(tokens):
         tok = tokens[i]
         if _is_redirect(tok):
-            if tok == "<<<" and first is not None and _base(first) in INTERPRETERS:
-                out.interp_fed = True
+            fed = fed or tok == "<<<"
+            out.interp_fed = out.interp_fed or (fed and interpreter)
             target = True
             i += 1
             continue
         if _is_control(tok):
-            piped = tok in {"|", "|&"}
+            fed, interpreter = tok.rstrip("\n") in {"|", "|&"}, False
             where.separator(tok)
             first, target = None, False
             i += 1
             continue
+        where.continued = False
         if target:
             target = False
         elif first is None and not ASSIGNMENT.match(tok) and _base(tok) not in WRAPPERS:
             first = tok
-            where.continued = False
             where.compound = where.compound or tok in COMPOUND
-            if piped and _base(tok) in INTERPRETERS:
-                out.interp_fed = True
+        if _base(tok) in INTERPRETERS and first is not None:
+            # `timeout 60 bash <<EOF` and `sudo -u me bash <<EOF` feed the interpreter too.
+            if first is tok or _base(first) in RUNNERS or first[:1] == "-":
+                interpreter = True
+                out.interp_fed = out.interp_fed or fed
         for body in _substitutions(tok):
             _nested(out, body, where.path, depth)
         base = _base(tok)
@@ -559,11 +505,8 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
             where.unclear = True
         elif base == "git":
             call = _git_call(_join_substitutions(tokens, i), 0, where.path)
-            out.calls.append(
-                replace(
-                    call, direct=first is tok or (first is not None and _base(first) in RUNNERS)
-                )
-            )
+            started = first is None or _base(first) not in NAMES_ONLY
+            out.calls.append(replace(call, direct=started))
         i += 1
     return out
 
@@ -609,6 +552,9 @@ def _config_read_only(args: tuple[str, ...]) -> bool:
     if flags & CONFIG_GET_FLAGS:
         return True
     positional = [a for a in args if not a.startswith("-")]
+    # git accepts shortened flags, so only flags known to be harmless make a read.
+    if any(not CONFIG_READ_FLAG.match(a) for a in args if a.startswith("-")):
+        return False
     return len(positional) == 1 and args[0] not in CONFIG_VERBS
 
 
@@ -812,7 +758,10 @@ def _check(command: str, cwd: Path, runner: Runner) -> None:
             continue
         # `git --git-dir=$(pwd)/.git commit`: the glued `/.git` looks like the subcommand.
         glued = "commit" in call.args and any(o.endswith("$") for o in call.options)
-        if glued or (call.direct and re.search(r"[$`]", sub)):
+        # `for c in ..; do git $c; done` is fine as long as nothing in it looks like a commit.
+        hints = "-m" in call.args or _skips_hooks(call) or _fallback(command)
+        hidden = sub == UNKNOWN_DIR or (re.search(r"[$`]", sub) and hints)
+        if glued or (call.direct and hidden):
             raise Blocked(UNPARSEABLE)
         if _has_config(call):
             raise Blocked("-c / --config-env on a git alias or non-builtin is not allowed.")
