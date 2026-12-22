@@ -35,4 +35,4 @@ A Codex-native harness for this repo, plus an installable plugin, `fde-harness-c
 - Codex runs project hooks and rules only when the user trusts the project and its hooks.
 - Command rules control what may run outside Codex's sandbox. They are not a sandbox themselves.
 - A custom agent file cannot set its own sandbox. "Read-only" reviewers are instructed not to write; the parent session's permissions are the real limit.
-- Text-based guards can be bypassed by deliberately obscured commands. CI's secret scan is the authoritative check.
+- Text-based guards can be bypassed by deliberately obscured commands. The environment guard follows a symlink only from the session's folder, not after a `cd`. CI's secret scan is the authoritative check.
