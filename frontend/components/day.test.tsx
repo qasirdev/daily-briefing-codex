@@ -188,3 +188,35 @@ test("an expired session asks to sign in again", async () => {
   const { signedOut } = show(<Day day={null} />);
   await vi.waitFor(() => expect(signedOut).toHaveBeenCalledOnce());
 });
+
+test("an item is marked useful, and pressing again takes it back", async () => {
+  const user = userEvent.setup();
+  const url = `PUT /api/briefing/${RUN}/items/0/feedback`;
+  let useful: unknown = null;
+  const calls = serve({
+    [TODAY]: () => {
+      const [first, second] = briefing.items;
+      return { body: { ...day, briefing: { ...briefing, items: [{ ...first, useful }, second] } } };
+    },
+    [url]: () => {
+      useful = useful ? null : true;
+      return { status: 204 };
+    },
+  });
+  show(<Day day={null} />);
+  const button = await screen.findByRole("button", { name: "Useful: Standup is at 09:30" });
+  expect(button).toHaveAttribute("aria-pressed", "false");
+  await user.click(button);
+  await vi.waitFor(() => expect(button).toHaveAttribute("aria-pressed", "true"));
+  await user.click(button);
+  await vi.waitFor(() => expect(button).toHaveAttribute("aria-pressed", "false"));
+  const sent = calls.filter((call) => call.request === url).map((call) => call.body);
+  expect(sent).toEqual([{ useful: true }, { useful: null }]);
+});
+
+test("a held briefing cannot be rated", async () => {
+  serve({ [TODAY]: { body: { ...day, briefing: HELD } } });
+  show(<Day day={null} />);
+  await screen.findByRole("region", { name: "What matters" });
+  expect(screen.queryByRole("button", { name: /^Useful/ })).toBeNull();
+});

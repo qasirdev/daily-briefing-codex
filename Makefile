@@ -1,4 +1,4 @@
-.PHONY: check dashboard dashboard-dev lint typecheck test context pinned harness codex-check setup db-up db-down test-db migrate run serve check-models eval
+.PHONY: check dashboard dashboard-dev lint typecheck test context pinned harness codex-check setup db-up db-down test-db migrate run serve check-models eval feedback
 
 check: lint typecheck test context pinned harness dashboard
 
@@ -63,6 +63,10 @@ check-models:
 # Stops starting cases at $4. One case only: make eval ARGS="--case busy-day"
 eval:
 	uv run python -m backend.app.cli eval $(ARGS)
+
+# Counts only: how many items you marked useful in the last 30 days.
+feedback:
+	uv run python -m backend.app.cli feedback
 
 setup:
 	git config core.hooksPath plugins/fde-harness-codex/githooks

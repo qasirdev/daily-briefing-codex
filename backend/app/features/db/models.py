@@ -165,6 +165,7 @@ class BriefingItem(Base):
     sources: Mapped[list[str]] = mapped_column(
         JSONB, default=list, server_default=sql_text("'[]'::jsonb")
     )
+    useful: Mapped[bool | None] = mapped_column(Boolean)  # the owner's answer, if any
 
     briefing: Mapped[Briefing] = relationship(back_populates="items")
 

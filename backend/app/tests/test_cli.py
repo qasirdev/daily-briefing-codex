@@ -1,5 +1,6 @@
 """The command line, with a real Postgres and a scripted planner (spec 005, checks 4, 8 to 10)."""
 
+import asyncio
 import json
 import os
 import signal
@@ -7,21 +8,26 @@ import subprocess
 import sys
 import textwrap
 from collections.abc import Callable
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app import cli
+from backend.app.features.briefing.store import SqlBriefingStore
+from backend.app.features.briefing.tests.fakes import TZ, briefing, inputs
 from backend.app.features.config.settings import Settings
-from backend.app.features.db.session import libpq_url
+from backend.app.features.db.session import libpq_url, make_engine, make_sessionmaker
 from backend.app.features.evals.cases import GOLDEN
 from backend.app.features.llm.client import LlmError
 from backend.app.features.llm.fake import FakeLlm
 from backend.app.features.review.testing import FakeReviewer
+from backend.app.features.runs.repo import RunStore
 from backend.app.features.web.testing import web_settings
 
 EMPTY = '{"date": "2026-12-14", "items": [], "blocks": []}'
@@ -280,6 +286,32 @@ def test_eval_can_run_one_case_and_refuses_an_unknown_one(
     assert field(out, "gate") == "not checked, because only some cases ran"
     with pytest.raises(SystemExit, match="unknown case: nope"):
         cli.main(["eval", "--case", "nope"])
+
+
+@pytest.mark.db
+def test_feedback_prints_counts_only(
+    planner: Callable[..., FakeLlm], db_url: str, capsys: Out
+) -> None:
+    """Spec 014, check 5."""
+    planner()
+    assert cli.main(["feedback"]) == 0
+    assert capsys.readouterr().out == "no published items in the last 30 days\n"
+
+    async def one_answer() -> None:
+        engine = make_engine(db_url)
+        sessions, today = make_sessionmaker(engine), datetime.now(ZoneInfo(TZ)).date()
+        run_id = await RunStore(sessions).create_run(today, "v")
+        store = SqlBriefingStore(sessions)
+        await store.save(run_id, briefing(date=today.isoformat()), inputs(date=today))
+        await store.rate(run_id, 0, False)
+        await engine.dispose()
+
+    asyncio.run(one_answer())
+    assert cli.main(["feedback"]) == 0
+    assert capsys.readouterr().out == (
+        "observed: 0 useful, 1 not useful, 0 unanswered\n"
+        "suggested: 0 useful, 0 not useful, 1 unanswered\n"
+    )
 
 
 def test_serve_listens_on_this_computer_only(monkeypatch: pytest.MonkeyPatch) -> None:

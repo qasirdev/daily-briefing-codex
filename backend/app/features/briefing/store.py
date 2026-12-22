@@ -50,6 +50,7 @@ class ItemView:
     label: str
     priority: int
     sources: list[SourceView]
+    useful: bool | None
 
 
 @dataclass(frozen=True)
@@ -158,6 +159,7 @@ def _view(row: BriefingRow, degraded: bool, proposals: Sequence[ProposalRow]) ->
                 i.label,
                 i.priority,
                 [_source(key, row.cited) for key in i.sources],
+                i.useful,
             )
             for i in row.items
         ],
@@ -283,6 +285,30 @@ class SqlBriefingStore:
         if earlier is None:
             return "not_held"
         return "done" if earlier == status else "already_decided"
+
+    async def rate(self, run_id: uuid.UUID, position: int, useful: bool | None) -> bool:
+        """The owner's answer about one published item. False when there is no such item."""
+        mine = (BriefingRow.run_id == run_id) & (BriefingRow.status == "published")
+        item = ItemRow.briefing_id.in_(select(BriefingRow.id).where(mine))
+        change = update(ItemRow).where(item, ItemRow.position == position).values(useful=useful)
+        async with self._sessionmaker() as session:
+            rated = await session.scalar(change.returning(ItemRow.id))
+            await session.commit()
+        return rated is not None
+
+    async def usefulness(self, since: date) -> dict[str, tuple[int, int, int]]:
+        """Useful, not useful and unanswered items since a day, by label."""
+        counts = [func.count().filter(ItemRow.useful.is_(answer)) for answer in (True, False, None)]
+        query = (
+            select(ItemRow.label, *counts)
+            .join(BriefingRow, BriefingRow.id == ItemRow.briefing_id)
+            .where(BriefingRow.status == "published", BriefingRow.briefing_date >= since)
+            .group_by(ItemRow.label)
+            .order_by(ItemRow.label)
+        )
+        async with self._sessionmaker() as session:
+            rows = (await session.execute(query)).all()
+        return {label: (yes, no, unanswered) for label, yes, no, unanswered in map(tuple, rows)}
 
     async def for_date(self, day: date) -> BriefingView | None:
         return await self._first(_query().where(BriefingRow.briefing_date == day))

@@ -93,7 +93,7 @@ function Written({ view, now, isToday, problem, onChanged, onDecided }: WrittenP
       <div className="mt-8 grid gap-x-14 gap-y-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
         <section aria-labelledby="items-heading">
           <h2 id="items-heading">What matters</h2>
-          <BriefingItems briefing={briefing} tz={view.tz} />
+          <BriefingItems briefing={briefing} tz={view.tz} onChanged={onChanged} />
           <Proposals
             briefing={briefing}
             tz={view.tz}

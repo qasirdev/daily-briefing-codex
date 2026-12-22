@@ -22,6 +22,7 @@ The server behind the dashboard: sign in, read briefings and runs, and keep the 
 | `GET /api/runs?before=` | runs, newest first, 20 at a time |
 | `GET /api/runs/{id}` | one run with its steps |
 | `GET`, `POST /api/tasks`; `PATCH`, `DELETE /api/tasks/{id}` | the task list |
+| `PUT /api/briefing/{run_id}/items/{position}/feedback` | was this item useful (spec 014) |
 | `POST /api/proposals/{id}/approve`, `/reject`, `/undo` | answer a suggested action (spec 013) |
 | `GET`, `POST /api/preferences`; `DELETE /api/preferences/{id}` | standing wishes (spec 011) |
 
