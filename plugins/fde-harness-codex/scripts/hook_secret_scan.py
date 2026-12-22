@@ -11,8 +11,8 @@ shell, the arguments of `eval`, and `$(git ...)` / backtick substitutions. Text 
 (commit messages, grep patterns, echo text, heredoc bodies) are never re-scanned.
 
 Accepted over-blocks: a pipe into an interpreter or `xargs` in a command that also names `git`
-and `commit`, and a commit after a `cd` whose effect only the shell can work out (`cd $X`, `( )`,
-`popd`).
+and `commit`, and a commit (or a subcommand that might be an alias for one) after a `cd` whose
+effect only the shell can work out (`cd $X`, `( )`, `popd`).
 """
 
 from __future__ import annotations
@@ -45,14 +45,20 @@ REDIRECT_CHARS = set("<>&|")
 SHELL_VALUE_OPTIONS = {"-o", "+o", "-O", "+O"}
 BUILTINS = {
     "add", "am", "annotate", "apply", "archive", "bisect", "blame", "branch", "bundle",
-    "cat-file", "check-ignore", "checkout", "cherry", "cherry-pick", "clean", "clone", "commit",
-    "config", "count-objects", "describe", "diff", "difftool", "fetch", "for-each-ref",
-    "format-patch", "fsck", "gc", "grep", "help", "init", "log", "ls-files", "ls-remote",
-    "ls-tree", "merge", "merge-base", "mergetool", "mv", "notes", "pull", "push", "range-diff",
-    "rebase", "reflog", "remote", "repack", "replace", "reset", "restore", "rev-list",
-    "rev-parse", "revert", "rm", "shortlog", "show", "show-ref", "sparse-checkout", "stash",
-    "status", "submodule", "switch", "symbolic-ref", "tag", "update-index", "update-ref", "var",
-    "verify-commit", "version", "whatchanged", "worktree", "write-tree",
+    "cat-file", "check-attr", "check-ignore", "check-mailmap", "check-ref-format", "checkout",
+    "checkout-index", "cherry", "cherry-pick", "clean", "clone", "commit", "commit-graph",
+    "commit-tree", "config", "count-objects", "describe", "diff", "diff-files", "diff-index",
+    "diff-tree", "difftool", "fast-export", "fast-import", "fetch", "fetch-pack",
+    "for-each-ref", "format-patch", "fsck", "gc", "grep", "hash-object", "help", "init",
+    "init-db", "interpret-trailers", "log", "ls-files", "ls-remote", "ls-tree", "maintenance",
+    "merge", "merge-base", "merge-file", "merge-tree", "mergetool", "mktag", "mktree", "mv",
+    "name-rev", "notes", "pack-refs", "patch-id", "prune", "pull", "push", "range-diff",
+    "read-tree", "rebase", "reflog", "refs", "remote", "repack", "replace", "rerere", "reset",
+    "restore", "rev-list", "rev-parse", "revert", "rm", "shortlog", "show", "show-branch",
+    "show-index", "show-ref", "sparse-checkout", "stage", "stash", "status", "stripspace",
+    "submodule", "switch", "symbolic-ref", "tag", "unpack-file", "update-index", "update-ref",
+    "var", "verify-commit", "verify-pack", "verify-tag", "version", "whatchanged", "worktree",
+    "write-tree",
 }  # fmt: skip
 CONFIG_GET_FLAGS = {"--get", "--get-all", "--get-regexp", "--list", "-l"}
 CONFIG_SHOW_FLAGS = {"--show-origin", "--show-scope"}
@@ -88,7 +94,7 @@ MOVES = re.compile(r"\b(?:cd|pushd|popd)\b")
 SETUP_HINT = "Run the `setup` skill (in the plugin's own repo: `make setup`)."
 HOOKS_NAMED = "a commit command must not mention the hooks directory"
 INTERP_FED = "piping code into an interpreter is not allowed with git commit."
-RUN_ALONE = "run the commit as its own command, from the repository's folder."
+RUN_ALONE = "run it as its own command, from the repository's folder."
 UNPARSEABLE = "could not parse git command; run it in a simpler form."
 
 
@@ -238,6 +244,50 @@ def _substitutions(tok: str) -> list[str]:
     return bodies
 
 
+def _substitution_end(tokens: list[str], i: int) -> int | None:
+    """Index after the unquoted `$(...)` or backtick substitution that opens at tokens[i]."""
+    if tokens[i].startswith("`"):
+        ends = (k for k in range(i + 1, len(tokens)) if "`" in tokens[k])
+        end = i if tokens[i].count("`") > 1 else next(ends, None)
+        if end is None:
+            return None  # it closes a substitution that this command is inside
+    elif tokens[i].startswith("(") and tokens[i - 1].endswith("$"):
+        depth, end = 0, None
+        for k in range(i, len(tokens)):
+            if _is_control(tokens[k]):
+                depth += tokens[k].count("(") - tokens[k].count(")")
+            if depth <= 0:
+                end = k
+                break
+    else:
+        return None
+    if end is None:
+        raise ValueError("unclosed substitution")
+    return end + 1
+
+
+def _join_substitutions(tokens: list[str], i: int) -> list[str]:
+    """The tokens of the simple command at tokens[i], each unquoted substitution being a `$`.
+
+    Without this, a git call would seem to end at `$(`, hiding the options that follow it.
+    """
+    out: list[str] = []
+    while i < len(tokens):
+        end = _substitution_end(tokens, i)
+        if end is not None:
+            if tokens[i].startswith("`"):
+                out.append(UNKNOWN_DIR)
+            if tokens[end - 1][-1] not in ")`":
+                break  # a separator is glued to the closing mark, as in `$(date);`
+            i = end
+            continue
+        if _is_control(tokens[i]) and not _is_redirect(tokens[i]):
+            break
+        out.append(tokens[i])
+        i += 1
+    return out
+
+
 def _git_call(tokens: list[str], i: int, cds: tuple[str, ...], stop: bool = True) -> GitCall:
     """Parse the git call whose `git` token is tokens[i]."""
     j = i + 1
@@ -359,7 +409,7 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
         elif base == "popd":
             unclear = True
         elif base == "git":
-            out.calls.append(_git_call(tokens, i, cds))
+            out.calls.append(_git_call(_join_substitutions(tokens, i), 0, cds))
         i += 1
     if unclear or (moves and parens):
         out.calls = [replace(call, cd_paths=(UNKNOWN_DIR,)) for call in out.calls]

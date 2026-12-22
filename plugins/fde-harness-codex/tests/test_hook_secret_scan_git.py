@@ -184,8 +184,44 @@ def test_commit_in_an_unguarded_repo_is_blocked(cd: str, repo: Path, unguarded: 
 def test_unclear_directory_is_blocked_with_advice(steps: str, repo: Path) -> None:
     for commit in ("git commit -m x", "git ci -m x"):
         code, err = guard(f"{steps}; {commit}", repo)
-        assert code == 2 and "run the commit as its own command" in err, commit
+        assert code == 2 and "run it as its own command" in err, commit
 
 
 def test_unclear_directory_without_a_commit_is_allowed(repo: Path) -> None:
     assert guard("(cd $SOMEWHERE && git status); popd", repo) == (0, "")
+    assert guard("cd $SOMEWHERE && git diff-tree HEAD", repo) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git commit -m $(date +%s) --no-verify",
+        "git commit -m x$(date +%s) -n",
+        "git commit -m `date +%s` --no-verify",
+        "git commit -m $(echo $(date)) --no-verify",
+        "git -C $(git rev-parse --show-toplevel) commit --no-verify -m x",
+        "git -C $(pwd) commit -n -m x",
+        "git -C `pwd` commit -n -m x",
+        "git -C $(pwd)/../other commit -m x",
+        "git -c user.name=$(whoami) commit -m x",
+        "git commit -m $(date --no-verify",
+    ],
+)
+def test_text_after_an_unquoted_substitution_is_still_checked(cmd: str, repo: Path) -> None:
+    assert guard(cmd, repo)[0] == 2
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git commit -m $(date +%s)",
+        "git commit -m `date +%s` -q",
+        "git log $(git merge-base HEAD main)..HEAD",
+        "git commit -m $(date); grep -n x notes.txt",
+        "git commit -m $(date)&& grep -n x notes.txt",
+        "git commit -m `date`; grep -n x notes.txt",
+        "git diff $(git rev-parse HEAD) -- commit.txt | head -n 5",
+    ],
+)
+def test_harmless_unquoted_substitutions_are_allowed(cmd: str, repo: Path) -> None:
+    assert guard(cmd, repo) == (0, "")
