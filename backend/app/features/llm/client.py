@@ -41,13 +41,23 @@ class LlmError(Exception):
     """Carries an exception class name and HTTP status only; never prompt or reply text.
 
     `timeout` is True when the last failure was a request timeout; `attempts` counts the
-    HTTP attempts made.
+    HTTP attempts made. `usage` and `model` are set when the failed reply was paid for.
     """
 
-    def __init__(self, message: str, *, timeout: bool = False, attempts: int = 1) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        timeout: bool = False,
+        attempts: int = 1,
+        usage: LlmUsage | None = None,
+        model: str = "",
+    ) -> None:
         super().__init__(message)
         self.timeout = timeout
         self.attempts = attempts
+        self.usage = usage
+        self.model = model
 
 
 class LlmClient(Protocol):
@@ -142,6 +152,9 @@ class OpenRouterClient:
             attempt += 1
             try:
                 reply = await self._call(system, user, json_schema)
+            except LlmError as exc:  # a reply came, and was paid for: no retry
+                exc.attempts = attempt
+                raise
             except _CallFailedError as exc:
                 if not exc.retryable or attempt > self._max_retries:
                     raise LlmError(str(exc), timeout=exc.timeout, attempts=attempt) from None
@@ -199,32 +212,38 @@ class OpenRouterClient:
                 f"unreadable reply ({type(exc).__name__})", retryable=True, timeout=False
             ) from None
         _check(response)
+        tokens = response.usage
+        usage = LlmUsage(
+            input_tokens=tokens.prompt_tokens if tokens else 0,
+            output_tokens=tokens.completion_tokens if tokens else 0,
+            cost_usd=_cost(tokens),
+        )
         choice = response.choices[0] if response.choices else None
         if choice is not None and choice.finish_reason == "length":
-            raise _CallFailedError("reply cut off", retryable=False, timeout=False)
+            raise LlmError("reply cut off", usage=usage, model=response.model)
         text = choice.message.content if choice is not None else None
         if not text:
-            raise _CallFailedError("empty reply", retryable=False, timeout=False)
-        usage = response.usage
-        return LlmReply(
-            text=text,
-            model=response.model,
-            usage=LlmUsage(
-                input_tokens=usage.prompt_tokens if usage else 0,
-                output_tokens=usage.completion_tokens if usage else 0,
-                cost_usd=_cost(usage),
-            ),
-        )
+            raise LlmError("empty reply", usage=usage, model=response.model)
+        return LlmReply(text=text, model=response.model, usage=usage)
 
 
 def client_for(settings: Settings, role: AgentRole) -> OpenRouterClient:
     """The client for one agent, with that agent's models."""
+    return _client(settings, settings.models_for(role))
+
+
+def client_for_model(settings: Settings, model: str) -> OpenRouterClient:
+    """A client for one model, with no fallback."""
+    return _client(settings, [model])
+
+
+def _client(settings: Settings, models: list[str]) -> OpenRouterClient:
     if settings.openrouter_api_key is None:
         raise LlmError("OPENROUTER_API_KEY is not set")
     return OpenRouterClient(
         settings.openrouter_api_key,
         settings.openrouter_base_url,
-        settings.models_for(role),
+        models,
         settings.llm_timeout_s,
         data_collection=settings.openrouter_data_collection,
         max_output_tokens=settings.llm_max_output_tokens,

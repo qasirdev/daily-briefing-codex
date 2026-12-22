@@ -1,0 +1,151 @@
+"""Code checks on the planner's reply (spec 005, check 2)."""
+
+from datetime import date, datetime
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from backend.app.features.briefing.schema import FocusBlock
+from backend.app.features.briefing.tests.fakes import (
+    DAY,
+    FOCUS,
+    GOOD,
+    MEETING,
+    REPORT,
+    TASK,
+    briefing,
+    inputs,
+    reply,
+)
+from backend.app.features.briefing.validate import block_span, find_problems, parse_reply
+
+
+def test_good_reply_has_no_problems() -> None:
+    assert find_problems(briefing(), inputs()) == []
+
+
+@pytest.mark.parametrize("text", [GOOD, f"```json\n{GOOD}\n```", f"```\n{GOOD}```", f"\n {GOOD} "])
+def test_reply_is_read_with_or_without_a_fence(text: str) -> None:
+    assert parse_reply(text) == briefing()
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("Here is your briefing", "invalid_json"),
+        ("", "invalid_json"),
+        ("[" * 100_000, "invalid_json"),
+        ("[]", "schema:root"),
+        ('{"date": ' + "9" * 5000 + "}", "invalid_json"),
+        (reply(items=[{**MEETING, "text": "a\0b"}]), "schema:items.0.text"),
+        (reply(items=[{**MEETING, "text": "a\ud800b"}]), "schema:items.0.text"),
+        (reply(items=[{**MEETING, "text": "  "}]), "schema:items.0.text"),
+        (reply(blocks=[{**FOCUS, "text": "a\0b"}]), "schema:blocks.0.text"),
+        (reply(items=[{**MEETING, "label": "certain"}]), "schema:items.0.label"),
+        (reply(items=[{**MEETING, "sources": []}]), "schema:items.0.sources"),
+        (reply(blocks=[{**FOCUS, "start": "9am"}]), "schema:blocks.0.start"),
+        (reply(blocks=[{**FOCUS, "start": "24:00"}]), "schema:blocks.0.start"),
+        (reply(PRIVATE="x"), "schema:?"),
+    ],
+)
+def test_bad_reply_gives_a_code_without_its_text(text: str, code: str) -> None:
+    assert parse_reply(text) == code
+
+
+@pytest.mark.parametrize(
+    ("changes", "problems"),
+    [
+        ({"date": "2026-12-15"}, ["wrong_date"]),
+        ({"items": [{**REPORT, "sources": [{"kind": "task", "id": "x"}]}]}, ["unknown_source:0"]),
+        # A real id of the wrong kind is still invented.
+        ({"items": [{**REPORT, "sources": [{"kind": "event", "id": "t1"}]}]}, ["unknown_source:0"]),
+        ({"items": [REPORT, {**REPORT, "text": "FINISH the report"}]}, ["duplicate_item:1"]),
+        ({"items": [{**MEETING, "text": "Standup at 09:45"}]}, ["time_mismatch:0"]),
+        ({"items": [{**REPORT, "label": "observed", "text": "Due 17:00"}]}, ["time_mismatch:0"]),
+        ({"items": [{**REPORT, "text": "Start at 17:00"}]}, []),
+        ({"items": [REPORT, {**REPORT, "text": " Finish  the report"}]}, ["duplicate_item:1"]),
+        ({"items": [{**MEETING, "text": "Standup 9:30 to 10:00"}]}, []),
+        ({"items": [{**MEETING, "text": "Standup 9.30am to 10 a.m."}]}, []),
+        ({"items": [{**MEETING, "text": "Standup 9:30\u202fAM"}]}, []),
+        ({"items": [{**MEETING, "text": "Standup at 9:30 pm"}]}, ["time_mismatch:0"]),
+        ({"items": [{**MEETING, "text": "Standup at 4:45pm"}]}, ["time_mismatch:0"]),
+        ({"items": [{**MEETING, "text": "Standup at 5pm"}]}, ["time_mismatch:0"]),
+        ({"items": [{**MEETING, "text": "Standup at 16.45"}]}, ["time_mismatch:0"]),
+        ({"items": [{**MEETING, "text": "Standup at noon"}]}, ["time_mismatch:0"]),
+        ({"items": [{**MEETING, "text": "Standup at 16:45:00"}]}, ["time_mismatch:0"]),
+        ({"items": [{**MEETING, "text": "Standup 2026-12-14T16:45"}]}, ["time_mismatch:0"]),
+        ({"items": [{**MEETING, "text": "At 2026-12-14T16:45:00.5+00:00"}]}, ["time_mismatch:0"]),
+        ({"items": [{**MEETING, "text": "Standup 09:30:00-10:00:00"}]}, []),
+        ({"items": [{**MEETING, "text": "Standup 2026-12-14T09:30:00+00:00"}]}, []),
+        ({"items": [{**MEETING, "text": "Standup 2026-12-14T09:30:00Z"}]}, []),
+        ({"items": [{**MEETING, "text": "Standup at 16.45.Then rest"}]}, ["time_mismatch:0"]),
+        ({"items": [{**MEETING, "text": "Standup, 3 people, 14.12.2026, v1.2"}]}, []),
+        ({"blocks": [{**FOCUS, "task_id": "e1"}]}, ["block_unknown_task:0"]),
+        ({"blocks": [{**FOCUS, "end": "10:14"}]}, ["block_bad_time:0"]),
+        ({"blocks": [{**FOCUS, "end": "10:15"}]}, []),
+        ({"blocks": [{**FOCUS, "end": "09:00"}]}, ["block_bad_time:0"]),
+        ({"blocks": [{**FOCUS, "start": "09:45"}]}, ["block_clash:0"]),
+        ({"blocks": [{**FOCUS, "start": "09:00", "end": "12:00"}]}, ["block_clash:0"]),
+        ({"blocks": [FOCUS, {**FOCUS, "start": "11:29", "end": "12:00"}]}, ["block_clash:1"]),
+        ({"blocks": [FOCUS, {**FOCUS, "start": "11:30", "end": "12:00"}]}, []),
+    ],
+)
+def test_problems(changes: dict[str, Any], problems: list[str]) -> None:
+    assert find_problems(briefing(**changes), inputs()) == problems
+
+
+def test_a_time_written_in_the_source_may_be_repeated() -> None:
+    task = TASK.model_copy(update={"title": "Call the bank before 17:00"})
+    item = {**REPORT, "label": "observed", "text": "The bank call is due by 17:00"}
+    assert find_problems(briefing(items=[item]), inputs(tasks=[task])) == []
+
+
+@pytest.mark.parametrize(
+    ("source", "text"),
+    [
+        ("7:30 pm", "19:30"),
+        ("19:30", "7:30 pm"),
+        ("5pm", "17.00"),
+        ("12am", "00:00"),
+        ("12 pm", "noon"),
+    ],
+)
+def test_the_same_time_may_be_written_another_way(source: str, text: str) -> None:
+    task = TASK.model_copy(update={"title": f"Call the bank before {source}"})
+    item = {**REPORT, "label": "observed", "text": f"The bank call is due by {text}"}
+    assert find_problems(briefing(items=[item]), inputs(tasks=[task])) == []
+
+
+def test_all_day_event_does_not_block_the_day() -> None:
+    event = inputs().events[0].model_copy(update={"all_day": True})
+    assert find_problems(briefing(items=[REPORT]), inputs(events=[event])) == []
+
+
+def test_times_are_local_in_summer() -> None:
+    day = date(2026, 7, 6)
+    event = (
+        inputs()
+        .events[0]
+        .model_copy(
+            update={
+                "start": datetime.fromisoformat("2026-07-06T08:30:00+00:00"),
+                "end": datetime.fromisoformat("2026-07-06T09:00:00+00:00"),
+            }
+        )
+    )
+    assert find_problems(briefing(date="2026-07-06"), inputs(date=day, events=[event])) == []
+
+
+def test_block_spans_follow_clock_changes() -> None:
+    london = ZoneInfo("Europe/London")
+
+    def minutes(day: date, start: str, end: str) -> float | None:
+        span = block_span(FocusBlock(start=start, end=end, task_id="t1", text="x"), day, london)
+        return None if span is None else (span[1] - span[0]).total_seconds() / 60
+
+    spring, autumn = date(2026, 3, 29), date(2026, 10, 25)
+    assert minutes(DAY, "00:30", "03:00") == 150
+    assert minutes(spring, "00:30", "03:00") == 90
+    assert minutes(autumn, "00:30", "03:00") == 210
+    assert minutes(spring, "01:30", "03:00") is None  # 01:30 does not exist that day

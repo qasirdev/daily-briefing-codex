@@ -100,7 +100,8 @@ def test_ci_supply_chain_uses_install_script() -> None:
     runs = "\n".join(str(step.get("run", "")) for step in job["steps"])
     assert "scripts/install_syft.sh" in runs
     assert "syft scan dir:. -o cyclonedx-json=sbom.cdx.json" in runs
-    assert "pip-audit" in runs
+    assert "pip-audit -r req.txt --strict --disable-pip" in runs
+    assert "--no-hashes" not in runs and "--ignore-vuln" not in runs
     upload = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/upload-"))
     assert upload["with"]["path"] == "sbom.cdx.json"
     assert "anchore/sbom-action" not in CI.read_text(encoding="utf-8")

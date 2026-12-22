@@ -1,0 +1,29 @@
+# briefing
+
+## Purpose
+Turns today's tasks and events into one saved, cited briefing with focus blocks.
+Spec: `specs/005-planner-run.md`.
+
+## Owns
+- `graph.py`: the LangGraph graph, `GraphDeps`, `BriefingState`. Code chooses every edge.
+- `service.py`: `start_run`, `resume_run`, the time limit, checkpoint clean-up.
+- `prompt.py` and `prompts/`: versioned prompts. Change a prompt by adding a new version.
+- `schema.py`, `validate.py`: what a reply must look like, and the code checks on it.
+- `store.py`: `SqlBriefingStore`; one briefing per date.
+
+## Contracts
+- State is saved after every step, so it holds plain JSON only: no clients, no secrets.
+- A step's writes must be safe to repeat, because a killed step runs again.
+- Every model call goes through `ask`, which counts it against the run's limits.
+- Problem codes carry positions and our own field names, never reply text.
+
+## Never
+- Put task, event or reply text in logs, spans, step records or errors.
+- Give an agent tools, credentials or another agent's reasoning.
+- Place source text outside `render_untrusted`.
+
+## Test command
+`uv run pytest backend/app/features/briefing` (`db` tests need `TEST_DATABASE_URL`)
+
+## Learnings
+- LangGraph saves checkpoints in the background by default. `durability="sync"` is what makes a killed run repeat nothing.

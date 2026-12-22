@@ -111,6 +111,10 @@ class Briefing(Base):
         String(20), default="published", server_default=sql_text("'published'")
     )
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What the cited tasks and events were called, and when, keyed "task:<id>" or "event:<id>".
+    cited: Mapped[dict[str, dict[str, str]]] = mapped_column(
+        JSONB, default=dict, server_default=sql_text("'{}'::jsonb")
+    )
 
     items: Mapped[list["BriefingItem"]] = relationship(
         back_populates="briefing",
