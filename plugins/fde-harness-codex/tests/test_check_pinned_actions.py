@@ -96,6 +96,9 @@ def test_cli_exit_codes_and_message(tmp_path: Path) -> None:
         "- {'uses':'x/y@v1'}",
         '- "\\x75ses": x/y@v1',
         "- ? uses",
+        "- [uses: x/y@v1]",
+        "- ?",
+        '- "\\x75ses"',
     ],
 )
 def test_other_spellings_of_uses_fail_closed(tmp_path: Path, line: str) -> None:

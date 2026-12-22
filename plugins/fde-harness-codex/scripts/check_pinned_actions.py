@@ -10,12 +10,13 @@ from pathlib import Path
 
 USES = re.compile(r"""^\s*(?:-\s+)?uses:\s*(?P<value>.*)$""")
 # Any other way to spell the key is reported rather than parsed: quoted, `{uses: ...}`, `uses :`,
-# an explicit `? uses` key, or a quoted key that hides its name behind an escape.
+# any explicit `? key`, or a quoted key that hides its name behind an escape.
 USES_KEY = re.compile(
-    r"""(?:^|[\s{,-])uses\s*:(?:\s|$)"""
+    r"""(?:^|[\s\[{,-])uses\s*:(?:\s|$)"""
     r"""|["']uses["']\s*:"""
-    r"""|(?:^|[\s{,-])\?\s+["']?uses\b"""
-    r"""|"[^"]*\\[^"]*"\s*:"""
+    r"""|^\s*(?:-\s+)*\?(?:\s|$)"""
+    r"""|[\[{,]\s*\?\s"""
+    r"""|"[^"]*\\[^"]*"\s*(?::|$)"""
 )
 SHA_REF = re.compile(r"@[0-9a-f]{40}$")
 DOCKER_DIGEST = re.compile(r"^docker://\S+@sha256:[0-9a-f]{64}$")
