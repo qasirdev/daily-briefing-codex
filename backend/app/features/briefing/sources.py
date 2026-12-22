@@ -3,6 +3,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.features.briefing.schema import TaskInput
+from backend.app.features.preferences.repo import texts
 from backend.app.features.tasks.repo import list_open_tasks
 
 
@@ -18,3 +19,8 @@ async def open_tasks(sessions: async_sessionmaker[AsyncSession]) -> list[TaskInp
             )
             for task in await list_open_tasks(session)
         ]
+
+
+async def wishes(sessions: async_sessionmaker[AsyncSession]) -> list[str]:
+    async with sessions() as session:
+        return await texts(session)

@@ -1,4 +1,4 @@
-.PHONY: check dashboard dashboard-dev lint typecheck test context pinned harness codex-check setup db-up db-down test-db migrate run serve check-models eval feedback
+.PHONY: check dashboard dashboard-dev lint typecheck test context pinned harness codex-check setup db-up db-down test-db migrate run serve check-models eval feedback demo-local
 
 check: lint typecheck test context pinned harness dashboard
 
@@ -67,6 +67,10 @@ eval:
 # Counts only: how many items you marked useful in the last 30 days.
 feedback:
 	uv run python -m backend.app.cli feedback
+
+# The dashboard with invented data on http://localhost:8000. No accounts, no keys.
+demo-local: dashboard db-up
+	uv run python -m backend.app.demo
 
 setup:
 	git config core.hooksPath plugins/fde-harness-codex/githooks
