@@ -27,6 +27,7 @@ from hooklib import (  # noqa: E402
 )
 
 TIMEOUT = 20
+LINT_ERRORS = 1  # ruff exits 2 for its own failures
 GIT_TIMEOUT = 5
 PRETTIER_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".json", ".css"}
 
@@ -84,11 +85,11 @@ def main(stdin: TextIO, err: TextIO, runner: Runner = default_runner) -> int:
         if result.returncode == 0:
             continue
         report = (result.stdout or "") + (result.stderr or "")
-        if argv[1] == "check":
+        if argv[1] == "check" and result.returncode == LINT_ERRORS:
             err.write(report or "format-on-edit: ruff check failed.\n")
             status = 2
         else:
-            err.write(f"format-on-edit: `{label}` exited {result.returncode}.\n")
+            err.write(f"format-on-edit: `{label}` exited {result.returncode}.\n{report}")
     return status
 
 

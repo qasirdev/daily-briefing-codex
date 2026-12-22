@@ -117,3 +117,27 @@ def test_non_text_command_is_ignored() -> None:
 def test_helpers() -> None:
     assert names_env_file("x/.env") and not names_env_file(".env.example")
     assert is_secret_store_command("op read x") and not is_secret_store_command("echo op")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat link.txt",
+        "cat < link.txt",
+        "cat <link.txt",
+        'cat "link.txt" | head',
+        "grep --file=link.txt x",
+        "cat sub/../link.txt; ls",
+        "cat link.txt # it's here",
+    ],
+)
+def test_bash_symlink_to_env_is_blocked(tmp_path: Path, command: str) -> None:
+    # The target never exists: only its name matters, and nothing is opened.
+    (tmp_path / "link.txt").symlink_to(tmp_path / ".env")
+    (tmp_path / "sub").mkdir()
+    assert run("Bash", command, tmp_path)[0] == 2
+
+
+def test_other_symlinks_and_odd_words_are_allowed(tmp_path: Path) -> None:
+    (tmp_path / "link.txt").symlink_to(tmp_path / ".env.example")
+    assert run("Bash", "cat link.txt " + "x" * 5000 + " 'a\nb'", tmp_path) == (0, "")

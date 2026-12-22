@@ -50,7 +50,13 @@ def default_runner(
     argv: Sequence[str], cwd: Path, timeout: float
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        list(argv), cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False
+        list(argv),
+        cwd=cwd,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",  # a tool may print anything
+        timeout=timeout,
+        check=False,
     )
 
 

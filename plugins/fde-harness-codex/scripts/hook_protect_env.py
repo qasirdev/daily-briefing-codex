@@ -2,8 +2,10 @@
 """PreToolUse hook: keep agents away from `.env` files and the keychain (standing rule 12).
 
 A fast, text-level check on Bash commands and on the file paths of a patch. It may over-match
-(a harmless command that merely names `.env`). Accepted residuals: obfuscated names (`.e''nv`),
-variables and globs (`.e*`); `op` behind wrappers that take flags (`sudo -u x op`). The
+(a harmless command that merely names `.env`). A word that is a symlink to such a file, seen
+from the session's folder, counts too. Accepted residuals: obfuscated names (`.e''nv`), variables
+and globs (`.e*`); a symlink reached after a `cd`; `op` behind wrappers that take flags
+(`sudo -u x op`). The
 references-only `.env` is the other layer: it holds no secret to leak.
 """
 
@@ -11,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 from typing import TextIO
@@ -54,14 +57,30 @@ def _resolves_to_env(path: str, cwd: Path) -> bool:
         return False
 
 
+def _words(command: str) -> list[str]:
+    """The words of a shell command, also split at `=` so `--file=x` yields `x`."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        words = list(lexer)
+    except ValueError:  # unbalanced quotes
+        words = re.split(r"[\s;|&<>()\"'`]+", command)
+    return [part for word in words for part in (word, *word.split("=")[1:]) if part]
+
+
 def main(stdin: TextIO, err: TextIO) -> int:
     payload = read_payload(stdin)
     tool, command = tool_command(payload)
     blocked = False
+    cwd = payload_cwd(payload)
     if tool == "Bash":
-        blocked = names_env_file(command) or is_secret_store_command(command)
+        blocked = (
+            names_env_file(command)
+            or is_secret_store_command(command)
+            or any(_resolves_to_env(word, cwd) for word in _words(command))
+        )
     elif tool == "apply_patch":
-        cwd = payload_cwd(payload)
         blocked = any(
             names_env_file(p.path) or _resolves_to_env(p.path, cwd) for p in patch_paths(command)
         )

@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 import pytest
-from hooklib import patch_paths, payload_cwd, read_payload, resolve_tool
+from hooklib import default_runner, patch_paths, payload_cwd, read_payload, resolve_tool
 
 
 def plant(root: Path, rel: str) -> Path:
@@ -88,3 +88,8 @@ def test_patch_paths_accepts_what_the_codex_parser_tolerates() -> None:
 
 def test_patch_paths_of_text_without_headers_is_empty() -> None:
     assert patch_paths("") == [] and patch_paths("*** Add File:") == []
+
+
+def test_runner_survives_output_that_is_not_utf8(tmp_path: Path) -> None:
+    done = default_runner(["printf", r"bad \377 byte"], tmp_path, 10)
+    assert done.returncode == 0 and done.stdout.startswith("bad ")

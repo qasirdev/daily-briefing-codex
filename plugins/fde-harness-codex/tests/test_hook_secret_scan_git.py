@@ -111,3 +111,73 @@ def test_forwarding_shell_aliases(alias: str, cmd: str, code: int, repo: Path) -
 )
 def test_round5_real_git(cmd: str, code: int, repo: Path) -> None:
     assert guard(cmd, repo)[0] == code
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "# don't run the slow hooks\ngit config core.hooksPath /dev/null",
+        "git config --unset core.hooksPath # it's broken",
+        "git config alias.x 'commit -n' # it's quick",
+        "git config include.path ../x # it's shared",
+    ],
+)
+def test_config_change_is_blocked_even_when_unparseable(cmd: str, repo: Path) -> None:
+    assert guard(cmd, repo)[0] == 2
+
+
+@pytest.mark.parametrize("flags", ["-n", "-an", "-nm x", '-nm"fix: x"', "-qnm 'a b'"])
+def test_short_no_verify_is_blocked(flags: str, repo: Path) -> None:
+    code, err = guard(f"git commit {flags}", repo)
+    assert code == 2 and "--no-verify" in err
+
+
+@pytest.mark.parametrize("flags", ["-uno -m x", "-minitial", "-am'new thing'", "-Fnotes.txt"])
+def test_short_options_with_an_n_in_their_value_are_allowed(flags: str, repo: Path) -> None:
+    assert guard(f"git commit {flags}", repo) == (0, "")
+
+
+@pytest.fixture
+def unguarded(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    other = tmp_path_factory.mktemp("other")
+    git(other, "init", "-q")
+    return other
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        'cd "$(git rev-parse --show-toplevel)" && git commit -m x',
+        "cd $(git rev-parse --show-toplevel) && git commit -m x",
+        'cd "$PWD" && git commit -m x',
+        "(cd {other} && ls); git commit -m x",
+        "pushd {other} && popd && git commit -m x",
+    ],
+)
+def test_commit_in_the_guarded_repo_is_allowed(template: str, repo: Path, unguarded: Path) -> None:
+    assert guard(template.format(other=unguarded), repo) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "pushd {other} && git commit -m x",
+        "cd -- {other} && git commit -m x",
+        "(cd {other} && git commit -m x)",
+        "cd {other} && (ls) && git commit -m x",
+        "echo $(cd {other} && git commit -m x)",
+    ],
+)
+def test_commit_in_an_unguarded_repo_is_blocked(template: str, repo: Path, unguarded: Path) -> None:
+    code, err = guard(template.format(other=unguarded), repo)
+    assert code == 2 and "not configured" in err
+
+
+@pytest.mark.parametrize("cd", ["cd $SOMEWHERE", "cd -", "cd `pwd`/x"])
+def test_unknown_directory_is_blocked_with_advice(cd: str, repo: Path) -> None:
+    code, err = guard(f"{cd} && git commit -m x", repo)
+    assert code == 2 and "run the commit as its own command" in err
+
+
+def test_unknown_directory_without_a_commit_is_allowed(repo: Path) -> None:
+    assert guard("cd $SOMEWHERE && git status", repo) == (0, "")

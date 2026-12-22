@@ -9,6 +9,9 @@ file (the `setup` skill in any other repo).
 Only tokens that are plausibly executed as code are re-scanned: the argument after `-c` of a
 shell, the arguments of `eval`, and `$(git ...)` / backtick substitutions. Text arguments
 (commit messages, grep patterns, echo text, heredoc bodies) are never re-scanned.
+
+Accepted over-blocks: a pipe into an interpreter or `xargs` in a command that also names `git`
+and `commit`, and a commit after a `cd` to a directory only the shell can work out.
 """
 
 from __future__ import annotations
@@ -61,6 +64,9 @@ NO_VERIFY = "--no-verify"
 NO_VERIFY_MIN = len("--no-veri")
 FALLBACK_GIT = re.compile(r"\bgit\b")
 FALLBACK_COMMIT = re.compile(r"\bcommit\b")
+FALLBACK_CONFIG = re.compile(
+    r"\bconfig\b.*(?:core\.hookspath|\balias\.|\binclude(?:if)?\.)", re.IGNORECASE | re.DOTALL
+)
 ENV_GIT = re.compile(r"^GIT_[A-Z_]*=")
 ENV_DANGER = re.compile(
     r"^(GIT_CONFIG[A-Z_]*|GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|EXEC_PATH))="
@@ -74,9 +80,13 @@ FORWARDS_ARGS = re.compile(r"\$(?:[@*1-9]|\{[@*1-9]\})")
 SECTION_OPS = {"--rename-section", "--remove-section", "rename-section", "remove-section"}
 PROTECTED_SECTIONS = {"alias", "include", "includeif", "core"}
 SHORT_CLUSTER = re.compile(r"^-[A-Za-z]+$")
+COMMIT_VALUE_LETTERS = set("mFCctuS")  # the rest of a `git commit -xyz` cluster is their value
+STAYS_IN_REPO = {"$PWD", "${PWD}", "$(pwd)", "$(git rev-parse --show-toplevel)"}
+UNKNOWN_DIR = "$"  # a directory that only the shell can work out
 SETUP_HINT = "Run the `setup` skill (in the plugin's own repo: `make setup`)."
 HOOKS_NAMED = "a commit command must not mention the hooks directory"
 INTERP_FED = "piping code into an interpreter is not allowed with git commit."
+RUN_ALONE = "run the commit as its own command, from the repository's folder."
 UNPARSEABLE = "could not parse git command; run it in a simpler form."
 
 
@@ -126,7 +136,11 @@ def _base(tok: str) -> str:
 
 
 def _fallback(command: str) -> bool:
-    return bool(FALLBACK_GIT.search(command) and FALLBACK_COMMIT.search(command))
+    """Could text that cannot be parsed commit, or change what guards a commit?"""
+    return bool(
+        FALLBACK_GIT.search(command)
+        and (FALLBACK_COMMIT.search(command) or FALLBACK_CONFIG.search(command))
+    )
 
 
 def _strip_heredocs(command: str) -> str:
@@ -257,6 +271,24 @@ def _git_call(tokens: list[str], i: int, cds: tuple[str, ...], stop: bool = True
     return GitCall(sub, tuple(c_paths), cds, tuple(options), tuple(args))
 
 
+def _cd_target(tokens: list[str], i: int) -> str:
+    """Where the `cd` or `pushd` at tokens[i] goes; UNKNOWN_DIR when only the shell can tell."""
+    j = i + 1
+    while j < len(tokens) and tokens[j] in {"--", "-P", "-L"}:
+        j += 1
+    if tokens[j : j + 1] == ["`"]:
+        return UNKNOWN_DIR
+    if j >= len(tokens) or _is_control(tokens[j]):
+        return "~" if _base(tokens[i]) == "cd" else UNKNOWN_DIR
+    target = tokens[j]
+    if target == "$" and tokens[j + 1 : j + 2] == ["("]:  # an unquoted `$(...)`
+        end = next((k for k in range(j, len(tokens)) if ")" in tokens[k]), len(tokens))
+        target = f"$({' '.join(tokens[j + 2 : end])})"
+    if target in STAYS_IN_REPO:
+        return "."
+    return UNKNOWN_DIR if target[:1] in {"-", "+"} or re.search(r"[$`]", target) else target
+
+
 def _nested(out: Parsed, code: str, cds: tuple[str, ...], depth: int) -> None:
     try:
         out.merge(_parse(code, cds, depth + 1))
@@ -276,6 +308,8 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
     first: str | None = None  # command word of the current simple command
     piped = False
     target = False
+    subshells: list[tuple[str, ...]] = []  # a `cd` inside `( )` ends with it
+    pushed: list[tuple[str, ...]] = []
     i = 0
     while i < len(tokens):
         tok = tokens[i]
@@ -287,6 +321,11 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
             continue
         if _is_control(tok):
             piped = tok in {"|", "|&"}
+            for ch in tok:
+                if ch == "(":
+                    subshells.append(cds)
+                elif ch == ")" and subshells:
+                    cds = subshells.pop()
             first, target = None, False
             i += 1
             continue
@@ -316,8 +355,12 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
             out.env_git = True
         if ENV_DANGER.match(tok):
             out.env_danger = True
-        if base == "cd" and i + 1 < len(tokens):
-            cds = (*cds, tokens[i + 1])
+        if base in {"cd", "pushd"}:
+            if base == "pushd":
+                pushed.append(cds)
+            cds = (*cds, _cd_target(tokens, i))
+        elif base == "popd" and pushed:
+            cds = pushed.pop()
         elif base == "git":
             out.calls.append(_git_call(tokens, i, cds))
         i += 1
@@ -335,8 +378,12 @@ def _skips_hooks(call: GitCall) -> bool:
     for arg in call.args:
         if len(arg) >= NO_VERIFY_MIN and NO_VERIFY.startswith(arg):
             return True
-        if SHORT_CLUSTER.match(arg) and "n" in arg:
-            return True
+        if arg.startswith("-") and not arg.startswith("--"):
+            for letter in arg[1:]:
+                if letter == "n":
+                    return True
+                if letter in COMMIT_VALUE_LETTERS or not letter.isalpha():
+                    break
     return False
 
 
@@ -377,8 +424,15 @@ def _touches_hooks_or_alias(call: GitCall) -> bool:
 
 def _repo_dir(call: GitCall, cwd: Path) -> Path:
     d = cwd
+    known = True
     for rel in (*call.cd_paths, *call.c_paths):
-        d = d / Path(rel).expanduser()
+        if rel in STAYS_IN_REPO:
+            continue
+        path = Path(rel).expanduser()
+        known = "$" not in rel and "`" not in rel and (known or path.is_absolute())
+        d = d / path
+    if not known:
+        raise Blocked(f"cannot tell which repository this uses; {RUN_ALONE}")
     return Path(os.path.normpath(d))
 
 

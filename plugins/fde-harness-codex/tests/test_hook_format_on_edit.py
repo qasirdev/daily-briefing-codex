@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -155,3 +156,34 @@ def test_other_events_do_nothing(tmp_path: Path) -> None:
     assert main(io.StringIO("not json"), io.StringIO(), runner) == 0
     assert main(event(tmp_path, "*** Update File: a.py", tool="Bash"), io.StringIO(), runner) == 0
     assert runner.calls == []
+
+
+def test_a_broken_linter_does_not_block(tmp_path: Path) -> None:
+    # Ruff exits 1 for lint errors and 2 for its own failures, such as a bad configuration.
+    make(tmp_path, "a.py")
+    err = io.StringIO()
+    runner = Recorder(tmp_path, {"check": (2, "ruff failed: bad config")})
+    assert main(event(tmp_path, "*** Update File: a.py"), err, runner) == 0
+    assert "ruff failed: bad config" in err.getvalue()
+
+
+def test_real_ruff_formats_and_reports_only_the_unfixable_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ruff = shutil.which("ruff")
+    assert ruff, "ruff is a dev dependency; run the tests through uv"
+    monkeypatch.setattr(hook_format_on_edit, "resolve_tool", lambda name, cwd: ruff)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=10)
+    (tmp_path / "clean.py").write_text("x   =  1\n")
+    (tmp_path / "broken.py").write_text("print(undefined_name)\n")
+    err = io.StringIO()
+    stdin = event(
+        tmp_path,
+        "*** Delete File: gone.py",
+        "*** Update File: clean.py",
+        "*** Update File: broken.py",
+    )
+    assert main(stdin, err) == 2
+    assert (tmp_path / "clean.py").read_text() == "x = 1\n"
+    assert "broken.py" in err.getvalue()
+    assert "clean.py" not in err.getvalue() and "gone.py" not in err.getvalue()
