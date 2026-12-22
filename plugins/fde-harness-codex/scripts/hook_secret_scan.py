@@ -44,19 +44,19 @@ HOOKS_DIR = Path(__file__).resolve().parent.parent / "githooks"
 VALUE_OPTIONS = {"-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
 PUNCTUATION = ";\n()<>|&`"
 CONTROL_CHARS = set(PUNCTUATION)
-SHELLS = {"sh", "bash", "zsh", "dash"}
-INTERPRETERS = {*SHELLS, "ksh", "fish", "busybox", "python", "python3", "perl", "node", "xargs"}
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
+INTERPRETERS = {*SHELLS, "busybox", "python", "python3", "perl", "node", "xargs"}
 WRAPPERS = {"sudo", "env", "command", "exec", "nohup", "time"}
 REDIRECT_CHARS = set("<>&|")
-RUNNERS = {  # start the program named in their arguments
-    "!", "caffeinate", "do", "docker", "elif", "else", "find", "if", "kubectl", "nice", "npx",
-    "podman", "ssh", "stdbuf", "then", "timeout", "until", "uv", "watch", "while", "xargs",
+LAUNCHERS = {  # start the program named in their arguments
+    "caffeinate", "docker", "find", "kubectl", "nice", "npm", "npx", "podman", "ssh", "stdbuf",
+    "timeout", "uv", "watch", "xargs",
 }  # fmt: skip
-NAMES_ONLY = {  # `git` in their arguments is a name or text
-    "apk", "apt", "apt-get", "brew", "cat", "dnf", "echo", "grep", "head", "ls", "man",
-    "mkdir", "pip", "printf", "rg", "tail", "test", "touch", "type", "whereis", "which",
+READERS = {  # may be launched too, and take `git` as a name or text
+    "cat", "echo", "grep", "head", "ls", "printf", "pytest", "rg", "sed", "tail", "which",
 }  # fmt: skip
-COMPOUND = {"if", "then", "elif", "else", "while", "until", "for", "do", "case", "function"}
+KEYWORDS = {"!", "if", "then", "elif", "else", "while", "until", "do"}  # a command follows
+COMPOUND = {"!", "if", "then", "elif", "else", "while", "until", "for", "do", "case", "function"}
 SHELL_VALUE_OPTIONS = {"--rcfile", "--init-file"}
 BUILTINS = {
     "add", "am", "annotate", "apply", "archive", "bisect", "blame", "branch", "bundle",
@@ -111,7 +111,7 @@ SETUP_HINT = "Run the `setup` skill (in the plugin's own repo: `make setup`)."
 HOOKS_NAMED = "a commit command must not mention the hooks directory"
 INTERP_FED = "piping code into an interpreter is not allowed with git commit."
 RUN_ALONE = "run it as its own command, from the repository's folder."
-UNPARSEABLE = "could not parse git command; run it in a simpler form."
+UNPARSEABLE = "could not parse git command; run it in a simpler form, as its own command."
 
 
 class Blocked(Exception):
@@ -462,6 +462,7 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
     first: str | None = None  # command word of the current simple command
     fed = interpreter = False  # is it given input, and does it run its input as code?
     target = False
+    reads = False  # has a program that only reads its arguments been named?
     where = Moves(cds)
     i = 0
     while i < len(tokens):
@@ -474,6 +475,7 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
             continue
         if _is_control(tok):
             fed, interpreter = tok.rstrip("\n") in {"|", "|&"}, False
+            reads = False
             where.separator(tok)
             first, target = None, False
             i += 1
@@ -485,9 +487,14 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
             asks = tok in {"-v", "-V"} and tokens[i - 1] == "command"
             first = "which" if asks else tok
             where.compound = where.compound or tok in COMPOUND
+            if tok in KEYWORDS:
+                first = None
+                i += 1
+                continue
+        reads = reads or _base(tok) in READERS
         if _base(tok) in INTERPRETERS and first is not None:
             # `timeout 60 bash <<EOF` and `sudo -u me bash <<EOF` feed the interpreter too.
-            if first is tok or _base(first) in RUNNERS or first[:1] == "-":
+            if first is tok or _base(first) in LAUNCHERS or first[:1] == "-":
                 interpreter = True
                 out.interp_fed = out.interp_fed or fed
         for body in _substitutions(tok):
@@ -519,7 +526,8 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
             where.unclear = True
         elif base == "git":
             call = _git_call(_join_substitutions(tokens, i), 0, where.path)
-            started = first is None or _base(first) not in NAMES_ONLY
+            launched = first is not None and (_base(first) in LAUNCHERS or first[:1] == "-")
+            started = first is tok or (launched and not reads)
             out.calls.append(replace(call, direct=started))
         i += 1
     return out

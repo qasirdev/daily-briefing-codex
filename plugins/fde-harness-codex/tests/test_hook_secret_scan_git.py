@@ -523,3 +523,42 @@ def test_an_alias_that_cannot_be_followed_is_blocked(repo: Path) -> None:
         ["git", "-C", str(repo), "config", "alias.odd", "!sh -c 'commit"], check=True, timeout=10
     )
     assert guard("git odd", repo)[0] == 2
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        '[ "$x" = git ] && echo',
+        'if [ "$x" = git ]; then echo 1; fi',
+        'if grep -q git "$f"; then echo yes; fi',
+        'for f in *.md; do grep -q git "$f" && echo "$f"; done',
+        "find . -name '*.py' -exec grep -l git {} \\;",
+        "git ls-files | xargs grep -n git *.md",
+        "uv run pytest -k git tests/test_a.py::test_b",
+        'gh issue list --label git --search "is:open bug"',
+        'cp -r ~/git "$DEST"',
+        "mkdir -p /tmp/zz9 && cd /tmp/zz9 && for t in git gh; do which $t; done",
+    ],
+)
+def test_git_as_an_argument_is_not_a_git_command(cmd: str, repo: Path) -> None:
+    assert guard(cmd, repo) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "if true; then git $c; fi",
+        "! git $c",
+        "timeout 60 git $c",
+        "ls | xargs -n1 git $c",
+        "find . -exec git $c {} +",
+        "sudo -u me git $c",
+        "ksh -c 'git commit -n -m x'",
+        "fish -c 'git commit -n -m x'",
+        "! cd {bad} && git commit -m x",
+        "grep -q x f || git commit -n -m x",
+        'if grep -q git "$f"; then git commit -n -m x; fi',
+    ],
+)
+def test_started_git_is_still_checked(cmd: str, repo: Path, unguarded: Path) -> None:
+    assert guard(cmd.replace("{bad}", str(unguarded)), repo)[0] == 2
