@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import io
 import os
+import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -90,3 +91,23 @@ def test_unknown_toplevel_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
         return cp(128)
 
     assert hook.run_precommit(runner, which_ok, io.StringIO()) == 1
+
+
+@pytest.mark.skipif(shutil.which("gitleaks") is None, reason="needs gitleaks")
+def test_real_gitleaks_refuses_a_commit_that_matches_a_rule(tmp_path: Path) -> None:
+    # A custom rule for a harmless marker word: this proves the wiring without any fake secret.
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        base = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        return subprocess.run([*base, *args], capture_output=True, text=True, timeout=60)
+
+    git("init", "-q")
+    git("config", "core.hooksPath", str(HOOK.parent))
+    config = '[[rules]]\nid = "marker"\ndescription = "marker"\nregex = "HARMLESSMARKER"\n'
+    (tmp_path / ".gitleaks.toml").write_text(config + '[allowlist]\npaths = ["gitleaks.toml"]\n')
+    git("add", ".gitleaks.toml")
+    assert git("commit", "-m", "clean").returncode == 0
+    (tmp_path / "a.txt").write_text("HARMLESSMARKER\n")
+    git("add", "a.txt")
+    refused = git("commit", "-m", "marker")
+    assert refused.returncode == 1 and "gitleaks found potential secrets" in refused.stderr
+    assert git("rev-list", "--count", "HEAD").stdout.strip() == "1"

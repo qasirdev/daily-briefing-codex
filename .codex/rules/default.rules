@@ -1,0 +1,92 @@
+# Command rules for Codex. They decide what may run outside its sandbox; the strictest match wins.
+# There is deliberately no allow rule for `make check`: it would run repo code outside the sandbox.
+
+# Read-only GitHub queries may run without asking.
+prefix_rule(
+    pattern = ["gh", "pr", ["view", "checks"]],
+    decision = "allow",
+    justification = "Reading pull requests changes nothing.",
+    match = ["gh pr view 7", "gh pr checks 7"],
+    not_match = ["gh pr merge 7"],
+)
+prefix_rule(
+    pattern = ["gh", "run", ["view", "list"]],
+    decision = "allow",
+    justification = "Reading workflow runs changes nothing.",
+    match = ["gh run list"],
+    not_match = ["gh run rerun 7"],
+)
+
+# Anything that leaves this machine or changes dependencies needs a person.
+prefix_rule(
+    pattern = ["git", "push"],
+    decision = "prompt",
+    justification = "Publishes commits.",
+    match = ["git push origin topic"],
+    not_match = ["git status"],
+)
+prefix_rule(
+    pattern = ["gh", "pr", ["create", "merge"]],
+    decision = "prompt",
+    justification = "Publishes or merges work.",
+    match = ["gh pr create", "gh pr merge 7"],
+    not_match = ["gh pr view 7"],
+)
+prefix_rule(
+    pattern = ["uv", "add"],
+    decision = "prompt",
+    justification = "Adds a dependency.",
+    match = ["uv add httpx"],
+    not_match = ["uv sync"],
+)
+
+# Never: these skip a safety check, publish a release or read a secret.
+prefix_rule(
+    pattern = ["git", "push", ["--force", "-f"]],
+    decision = "forbidden",
+    justification = "Rewrites shared history. Push a new commit instead.",
+    match = ["git push --force", "git push -f"],
+    not_match = ["git push origin topic"],
+)
+prefix_rule(
+    pattern = ["git", "commit", "--no-verify"],
+    decision = "forbidden",
+    justification = "Skips the secret scan. Fix the finding instead.",
+    match = ["git commit --no-verify -m x"],
+    not_match = ["git commit -m x"],
+)
+prefix_rule(
+    pattern = ["git", "config", "core.hooksPath"],
+    decision = "forbidden",
+    justification = "Turns off the secret scan. Use `make setup`.",
+    match = ["git config core.hooksPath x"],
+    not_match = ["git config user.name"],
+)
+prefix_rule(
+    pattern = ["gh", ["release", "secret"]],
+    decision = "forbidden",
+    justification = "Releases and secrets belong to the owner.",
+    match = ["gh release create v1", "gh secret set X"],
+    not_match = ["gh pr view 7"],
+)
+prefix_rule(
+    pattern = ["gh", "repo", "edit"],
+    decision = "forbidden",
+    justification = "Repository settings belong to the owner.",
+    match = ["gh repo edit --visibility public"],
+    not_match = ["gh repo view"],
+)
+prefix_rule(
+    pattern = ["security", ["find-generic-password", "find-internet-password", "dump-keychain"]],
+    decision = "forbidden",
+    justification = "Agents never read the keychain (standing rule 12).",
+    match = ["security dump-keychain"],
+    not_match = ["security help"],
+)
+prefix_rule(
+    pattern = ["op"],
+    decision = "forbidden",
+    justification = "Agents never read the password manager (standing rule 12).",
+    match = ["op read x"],
+    not_match = ["open x"],
+)

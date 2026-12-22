@@ -78,7 +78,7 @@ def test_limits_are_80_root_and_60_nested(tmp_path):
 - [ ] **Step 6: Port `check_context_budget.py`,** removing the `CLAUDE.md` and `.claude/rules` handling and adding the chain check.
 - [ ] **Step 7: Write root `AGENTS.md`** (80 lines at most): purpose, repo map, commands, conventions, build loop, secrets, off-limits files. Map only what exists.
 - [ ] **Step 8: Write CI** with jobs `check`, `secrets` and `supply-chain`, ported from `SRC` without Postgres. Dependabot covers `github-actions` and `uv` weekly with a 14-day cooldown.
-- [ ] **Step 9: Run** `make setup && make check`. Expected: exit 0. The hook's refusal paths are proven by its unit tests, so no fake secret is ever committed.
+- [ ] **Step 9: Run** `make setup && make check`. Expected: exit 0. The refusal is tested with real gitleaks and a harmless marker word, so no fake secret is ever committed.
 - [ ] **Step 10: Commit** `chore: agent-ready repo foundation`, open the pull request, review, merge.
 
 ### Task 2: Hook scripts for Codex events

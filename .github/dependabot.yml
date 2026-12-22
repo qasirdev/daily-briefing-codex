@@ -5,7 +5,8 @@ version: 2
 # - only releases at least 14 days old are proposed (cooldown), so a broken or
 #   yanked release has time to surface before it reaches this repo;
 # - one PR per bump (no grouping), so a breaking bump can be found and reverted alone.
-# Security updates are not delayed: cooldown applies to version updates only.
+# Security updates are not delayed here. uv has its own 14-day limit (pyproject.toml), so an
+# urgent Python fix also needs a one-package `exclude-newer-package` exemption.
 updates:
   - package-ecosystem: github-actions
     directory: /

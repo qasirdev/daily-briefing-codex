@@ -1,5 +1,7 @@
 """Standing rule 9: dependency updates arrive weekly, one per PR, at least 14 days old."""
 
+import re
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -31,5 +33,12 @@ def test_updates_are_weekly_ungrouped_and_cooled_down() -> None:
     for update in _updates():
         name = update["package-ecosystem"]
         assert update["schedule"]["interval"] == "weekly", name
+        assert set(update["cooldown"]) == {"default-days"}, name  # no shorter exception
         assert update["cooldown"]["default-days"] >= MIN_COOLDOWN_DAYS, name
         assert "groups" not in update, name
+
+
+def test_uv_refuses_young_releases_too() -> None:
+    settings = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["uv"]
+    match = re.fullmatch(r"(\d+) days", settings["exclude-newer"])
+    assert match and int(match.group(1)) >= MIN_COOLDOWN_DAYS

@@ -7,7 +7,8 @@ briefing that will be built with it (LangGraph agents; not started yet).
 - `specs/`: one spec per feature; `specs/000-standing-rules.md` applies to everything
 - `docs/superpowers/plans/`: implementation plans
 - `plugins/fde-harness-codex/scripts/`: check scripts shared by git hooks, `make check` and CI
-- `.codex/hooks.json`: Codex hooks for this repo; `.codex/fde-harness.json`: their settings
+- `.codex/`: Codex config, agents, command rules and hooks for this repo
+- `.agents/skills/add-feature/`: the build loop below, as a skill
 - `plugins/fde-harness-codex/hooks/`: the same hooks for repos that install the plugin
 - `plugins/fde-harness-codex/githooks/`: the git pre-commit secret scan
 - `scripts/`, `tests/`: repo tooling and its tests
@@ -15,7 +16,7 @@ briefing that will be built with it (LangGraph agents; not started yet).
 
 ## Commands
 - `make setup`: run once; turns on the pre-commit secret scan (needs `brew install gitleaks`)
-- `make check`: the only gate (lint, types, tests, context budgets, pinned actions)
+- `make check`: the only gate (lint, types, tests, context budgets, pinned actions, harness files)
 - `uv run pytest <path>`: one test file while working
 
 ## Conventions
