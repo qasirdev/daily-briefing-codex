@@ -11,7 +11,8 @@ shell, the arguments of `eval`, and `$(git ...)` / backtick substitutions. Text 
 (commit messages, grep patterns, echo text, heredoc bodies) are never re-scanned.
 
 Accepted over-blocks: a pipe into an interpreter or `xargs` in a command that also names `git`
-and `commit`, and a commit after a `cd` to a directory only the shell can work out.
+and `commit`, and a commit after a `cd` whose effect only the shell can work out (`cd $X`, `( )`,
+`popd`).
 """
 
 from __future__ import annotations
@@ -81,8 +82,9 @@ SECTION_OPS = {"--rename-section", "--remove-section", "rename-section", "remove
 PROTECTED_SECTIONS = {"alias", "include", "includeif", "core"}
 SHORT_CLUSTER = re.compile(r"^-[A-Za-z]+$")
 COMMIT_VALUE_LETTERS = set("mFCctuS")  # the rest of a `git commit -xyz` cluster is their value
-STAYS_IN_REPO = {"$PWD", "${PWD}", "$(pwd)", "$(git rev-parse --show-toplevel)"}
+REPO_TOP = "$(git rev-parse --show-toplevel)"  # quoted, as a whole word
 UNKNOWN_DIR = "$"  # a directory that only the shell can work out
+MOVES = re.compile(r"\b(?:cd|pushd|popd)\b")
 SETUP_HINT = "Run the `setup` skill (in the plugin's own repo: `make setup`)."
 HOOKS_NAMED = "a commit command must not mention the hooks directory"
 INTERP_FED = "piping code into an interpreter is not allowed with git commit."
@@ -281,10 +283,7 @@ def _cd_target(tokens: list[str], i: int) -> str:
     if j >= len(tokens) or _is_control(tokens[j]):
         return "~" if _base(tokens[i]) == "cd" else UNKNOWN_DIR
     target = tokens[j]
-    if target == "$" and tokens[j + 1 : j + 2] == ["("]:  # an unquoted `$(...)`
-        end = next((k for k in range(j, len(tokens)) if ")" in tokens[k]), len(tokens))
-        target = f"$({' '.join(tokens[j + 2 : end])})"
-    if target in STAYS_IN_REPO:
+    if target == REPO_TOP:
         return "."
     return UNKNOWN_DIR if target[:1] in {"-", "+"} or re.search(r"[$`]", target) else target
 
@@ -308,8 +307,9 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
     first: str | None = None  # command word of the current simple command
     piped = False
     target = False
-    subshells: list[tuple[str, ...]] = []  # a `cd` inside `( )` ends with it
-    pushed: list[tuple[str, ...]] = []
+    # A `cd` inside `( )` ends with it, and quoting is lost by now, so `( )` or `popd` together
+    # with a move leaves the directory unclear. Guessing would let a commit slip past.
+    moves = parens = unclear = False
     i = 0
     while i < len(tokens):
         tok = tokens[i]
@@ -321,11 +321,7 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
             continue
         if _is_control(tok):
             piped = tok in {"|", "|&"}
-            for ch in tok:
-                if ch == "(":
-                    subshells.append(cds)
-                elif ch == ")" and subshells:
-                    cds = subshells.pop()
+            parens = parens or "(" in tok or ")" in tok
             first, target = None, False
             i += 1
             continue
@@ -348,7 +344,9 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
             k = i + 1
             while k < len(tokens) and not _is_control(tokens[k]):
                 k += 1
-            _nested(out, " ".join(tokens[i + 1 : k]), cds, depth)
+            code = " ".join(tokens[i + 1 : k])
+            unclear = unclear or MOVES.search(code) is not None
+            _nested(out, code, cds, depth)
             i = k
             continue
         if ENV_GIT.match(tok):
@@ -356,14 +354,15 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
         if ENV_DANGER.match(tok):
             out.env_danger = True
         if base in {"cd", "pushd"}:
-            if base == "pushd":
-                pushed.append(cds)
+            moves = True
             cds = (*cds, _cd_target(tokens, i))
-        elif base == "popd" and pushed:
-            cds = pushed.pop()
+        elif base == "popd":
+            unclear = True
         elif base == "git":
             out.calls.append(_git_call(tokens, i, cds))
         i += 1
+    if unclear or (moves and parens):
+        out.calls = [replace(call, cd_paths=(UNKNOWN_DIR,)) for call in out.calls]
     return out
 
 
@@ -426,8 +425,6 @@ def _repo_dir(call: GitCall, cwd: Path) -> Path:
     d = cwd
     known = True
     for rel in (*call.cd_paths, *call.c_paths):
-        if rel in STAYS_IN_REPO:
-            continue
         path = Path(rel).expanduser()
         known = "$" not in rel and "`" not in rel and (known or path.is_absolute())
         d = d / path

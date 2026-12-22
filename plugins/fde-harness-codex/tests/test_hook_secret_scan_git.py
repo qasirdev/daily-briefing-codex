@@ -145,39 +145,47 @@ def unguarded(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.mark.parametrize(
-    "template",
+    "cmd",
     [
         'cd "$(git rev-parse --show-toplevel)" && git commit -m x',
-        "cd $(git rev-parse --show-toplevel) && git commit -m x",
-        'cd "$PWD" && git commit -m x',
-        "(cd {other} && ls); git commit -m x",
-        "pushd {other} && popd && git commit -m x",
+        'cd . && git commit -m "fix (part 1)"',
+        "(git commit -m x)",
     ],
 )
-def test_commit_in_the_guarded_repo_is_allowed(template: str, repo: Path, unguarded: Path) -> None:
-    assert guard(template.format(other=unguarded), repo) == (0, "")
+def test_commit_in_the_guarded_repo_is_allowed(cmd: str, repo: Path) -> None:
+    assert guard(cmd, repo) == (0, "")
 
 
-@pytest.mark.parametrize(
-    "template",
-    [
-        "pushd {other} && git commit -m x",
-        "cd -- {other} && git commit -m x",
-        "(cd {other} && git commit -m x)",
-        "cd {other} && (ls) && git commit -m x",
-        "echo $(cd {other} && git commit -m x)",
-    ],
-)
-def test_commit_in_an_unguarded_repo_is_blocked(template: str, repo: Path, unguarded: Path) -> None:
-    code, err = guard(template.format(other=unguarded), repo)
+@pytest.mark.parametrize("cd", ["cd {other}", "cd -- {other}", "pushd {other}", "cd -P {other}"])
+def test_commit_in_an_unguarded_repo_is_blocked(cd: str, repo: Path, unguarded: Path) -> None:
+    code, err = guard(f"{cd.format(other=unguarded)} && git commit -m x", repo)
     assert code == 2 and "not configured" in err
 
 
-@pytest.mark.parametrize("cd", ["cd $SOMEWHERE", "cd -", "cd `pwd`/x"])
-def test_unknown_directory_is_blocked_with_advice(cd: str, repo: Path) -> None:
-    code, err = guard(f"{cd} && git commit -m x", repo)
-    assert code == 2 and "run the commit as its own command" in err
+@pytest.mark.parametrize(
+    "steps",
+    [
+        "cd $SOMEWHERE",
+        "cd -",
+        "cd `pwd`/x",
+        "cd $(pwd)/../other",
+        "cd $(git rev-parse --show-toplevel)/../other",
+        'cd "$(git rev-parse --show-toplevel)/../other"',
+        'PWD=/other; cd "$PWD"',
+        "(cd /other && ls)",
+        "cd /other; echo ')'",
+        "case x in x) cd /other;; esac",
+        "pushd /other && popd",
+        "pushd /other && echo popd",
+        "pushd /other && popd -n",
+        "eval 'cd /other'",
+    ],
+)
+def test_unclear_directory_is_blocked_with_advice(steps: str, repo: Path) -> None:
+    for commit in ("git commit -m x", "git ci -m x"):
+        code, err = guard(f"{steps}; {commit}", repo)
+        assert code == 2 and "run the commit as its own command" in err, commit
 
 
-def test_unknown_directory_without_a_commit_is_allowed(repo: Path) -> None:
-    assert guard("cd $SOMEWHERE && git status", repo) == (0, "")
+def test_unclear_directory_without_a_commit_is_allowed(repo: Path) -> None:
+    assert guard("(cd $SOMEWHERE && git status); popd", repo) == (0, "")
