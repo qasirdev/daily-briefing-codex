@@ -1,0 +1,14 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped  # the morning run needs it after the computer restarts
+    environment:
+      POSTGRES_USER: briefing
+      POSTGRES_PASSWORD: briefing  # dev-only credential, not a secret
+      POSTGRES_DB: briefing
+    ports:
+      - "127.0.0.1:54330:5432"
+    volumes:
+      - briefing-pgdata:/var/lib/postgresql/data
+volumes:
+  briefing-pgdata:

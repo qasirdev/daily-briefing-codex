@@ -3,13 +3,22 @@ name = "daily-briefing-codex"
 version = "0.1.0"
 description = "A personal multi-agent daily briefing with a Codex-native harness"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "alembic>=1.20.1",
+    "httpx2>=2.18.1",
+    "openai>=3.66.0",
+    "psycopg[binary]>=3.3.10",
+    "pydantic-settings>=2.16.4",
+    "sqlalchemy[asyncio]>=2.1.10",
+]
 
 [dependency-groups]
 dev = [
     "mypy",
     "pip-audit",
     "pytest",
+    "pytest-asyncio>=1.5.0",
+    "pytest-xdist>=3.8.0",
     "pyyaml",
     "ruff",
     "types-pyyaml",
@@ -24,9 +33,12 @@ exclude-newer = "14 days"
 testpaths = ["tests", "backend", "plugins/fde-harness-codex/tests"]
 pythonpath = ["plugins/fde-harness-codex/scripts", "plugins/fde-harness-codex/tests", "."]
 addopts = "--import-mode=importlib"
+asyncio_mode = "auto"
+markers = ["db: needs TEST_DATABASE_URL"]
 
 [tool.mypy]
 strict = true
+plugins = ["pydantic.mypy"]
 files = ["backend", "plugins/fde-harness-codex/scripts"]
 
 [tool.ruff]

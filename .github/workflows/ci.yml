@@ -11,6 +11,22 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: briefing
+          POSTGRES_PASSWORD: briefing # only ever reachable inside this job
+          POSTGRES_DB: briefing
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U briefing"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://briefing:briefing@localhost:5432/briefing
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
