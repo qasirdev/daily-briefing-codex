@@ -6,6 +6,7 @@ Prints ids, codes, counts, costs and times only, never task or event text.
 import argparse
 import asyncio
 import logging
+import shutil
 import sys
 import uuid
 from collections.abc import AsyncIterator, Sequence
@@ -50,6 +51,7 @@ from backend.app.features.llm.client import client_for, client_for_model
 from backend.app.features.runs.limits import RunLimits
 from backend.app.features.runs.repo import RunStore
 from backend.app.features.runs.tracing import disable_third_party_tracing
+from backend.app.features.schedule.launchd import PORT, JobRefused, Launchd, system_zone
 from backend.app.features.schedule.schedule import next_run_at
 from backend.app.features.web.app import SERVE_SECRETS, create_app
 
@@ -230,6 +232,33 @@ def _serve(settings: Settings, port: int) -> None:
     uvicorn.run(app, host="127.0.0.1", port=port, access_log=False)
 
 
+def _unschedule() -> int:
+    try:
+        Launchd().remove()
+    except JobRefused as refused:
+        print(f"macOS did not stop {refused}. It will not start again after you sign out")
+        return 1
+    print("removed: no more runs, and the dashboard is stopped")
+    return 0
+
+
+def _schedule(settings: Settings) -> int:
+    if (zone := system_zone()) != settings.briefing_tz:
+        print(f"refused: this Mac uses {zone}, but BRIEFING_TZ is {settings.briefing_tz}")
+        return 1
+    uv = shutil.which("uv")
+    if uv is None:
+        print("refused: uv is not on the PATH")
+        return 1
+    try:
+        Launchd().install(ROOT, Path(uv), settings.briefing_at)
+    except JobRefused as refused:
+        print(f"macOS refused the job {refused}")
+        return 1
+    print(f"installed: weekdays at {settings.briefing_at:%H:%M}, dashboard http://localhost:{PORT}")
+    return 0
+
+
 def _google_auth() -> int:
     from backend.app.features.calendar.auth_cli import run_google_auth
 
@@ -257,6 +286,8 @@ def _parser() -> argparse.ArgumentParser:
     evals.add_argument("--case", action="append", default=[], metavar="ID", help="only this one")
     evals.add_argument("--max-cost", type=Decimal, default=MAX_COST_USD, metavar="USD")
     evals.add_argument("--report", type=Path, metavar="PATH", help="also write JSON here")
+    schedule = commands.add_parser("schedule", help="run every weekday morning (macOS)")
+    schedule.add_argument("action", choices=["install", "remove"])
     commands.add_parser("feedback", help="how many items were useful in the last 30 days")
     commands.add_parser("google-auth", help="one-off Google Calendar consent")
     return parser
@@ -270,6 +301,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "google-auth":
         return _google_auth()
+    if args.command == "schedule":
+        if args.action == "remove":  # must work whatever is wrong in `.env`
+            return _unschedule()
+        return _schedule(load_settings(resolve=[]))
     try:
         if args.command == "migrate":
             _migrate()

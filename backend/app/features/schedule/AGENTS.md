@@ -1,18 +1,21 @@
 # schedule
 
 ## Purpose
-Works out when the next daily briefing runs. Spec: `specs/002-briefing-schedule.md`.
+Works out when the next daily briefing runs, and has macOS start it.
+Specs: `specs/002-briefing-schedule.md`, `specs/017-launchd.md`.
 
 ## Owns
 - `schedule.py`: `next_run_at`. No tables, no endpoints.
+- `launchd.py`: `Launchd.install`, `remove`. The command line is its only caller.
 
 ## Contracts
 - `next_run_at(now, tz, at=time(9, 0))` returns an aware datetime in `tz`, strictly after `now`, on a
   weekday. It raises `ValueError` for a naive `now` or an unknown `tz`.
 
 ## Never
-- Read the clock, do I/O or add a date library.
-- Add scheduling, storage or holiday logic here.
+- Read the clock or do I/O in `schedule.py`, or add a date library.
+- Touch a real launchd job in a test, or install one without the owner asking.
+- Add storage or holiday logic here.
 
 ## Test command
 `uv run pytest backend/app/features/schedule`
