@@ -17,6 +17,9 @@ SAFE_PATCH = "*** Begin Patch\n*** Delete File: gone.py\n*** End Patch"
 ENV_PATCH = "*** Begin Patch\n*** Add File: .env\n+A=1\n*** End Patch"
 
 
+RUN_CODE = {"FDE_HARNESS_RUN_REPO_CODE": "1"}
+
+
 def groups(which: str, event: str) -> list[dict[str, Any]]:
     data: dict[str, Any] = json.loads(HOOKS[which].read_text(encoding="utf-8"))
     found: list[dict[str, Any]] = data["hooks"][event]
@@ -85,7 +88,12 @@ def test_stop_gate_never_writes_to_stdout(tmp_path: Path, command: str, code: in
     done = subprocess.run(
         ["sh", "-c", group["hooks"][0]["command"]],
         input=json.dumps({"hook_event_name": "Stop", "cwd": str(tmp_path)}),
-        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "PLUGIN_ROOT": str(PLUGIN)},
+        env={
+            "PATH": os.environ["PATH"],
+            "HOME": str(tmp_path),
+            **RUN_CODE,
+            "PLUGIN_ROOT": str(PLUGIN),
+        },
         capture_output=True,
         text=True,
         timeout=60,
@@ -105,7 +113,7 @@ def test_repo_stop_command_finds_its_script_from_a_nested_folder(tmp_path: Path)
         ["sh", "-c", group["hooks"][0]["command"]],
         input=json.dumps({"hook_event_name": "Stop", "cwd": str(nested)}),
         cwd=nested,
-        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), **RUN_CODE},
         capture_output=True,
         text=True,
         timeout=60,

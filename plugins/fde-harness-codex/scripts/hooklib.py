@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from collections.abc import Callable, Sequence
@@ -12,6 +13,10 @@ from typing import Any, TextIO
 
 CONFIG_FILE = Path(".codex") / "fde-harness.json"
 INVALID_CONFIG = "fde-harness: invalid .codex/fde-harness.json"
+
+# Hooks run outside Codex's sandbox, while the files they would start can be edited from inside
+# it. So a hook starts the repo's own code only when the person asked for that outside the repo.
+REPO_CODE_SWITCH = "FDE_HARNESS_RUN_REPO_CODE"
 
 Runner = Callable[[Sequence[str], Path, float], "subprocess.CompletedProcess[str]"]
 
@@ -60,6 +65,10 @@ def default_runner(
     )
 
 
+def may_run_repo_code() -> bool:
+    return os.environ.get(REPO_CODE_SWITCH, "").strip() == "1"
+
+
 def read_payload(stream: TextIO) -> dict[str, Any]:
     try:
         data = json.load(stream)
@@ -74,13 +83,16 @@ def payload_cwd(payload: dict[str, Any]) -> Path:
 
 
 def resolve_tool(name: str, cwd: Path, *, allow_local: bool = True) -> str | None:
-    """Find an executable. With allow_local=False only PATH is trusted (not repo-planted)."""
+    """Find an executable. With allow_local=False, one inside the folder `cwd` never counts."""
     if allow_local:
         for rel in (Path(".venv") / "bin" / name, Path("node_modules") / ".bin" / name):
             candidate = cwd / rel
             if candidate.is_file():
                 return str(candidate)
-    return shutil.which(name)
+    found = shutil.which(name)
+    if found and not allow_local and cwd.resolve() in Path(found).absolute().parents:
+        return None
+    return found
 
 
 class InvalidConfig(ValueError):

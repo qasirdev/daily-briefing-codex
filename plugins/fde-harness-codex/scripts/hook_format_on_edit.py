@@ -3,7 +3,9 @@
 
 Python goes through `ruff format` then `ruff check --fix`; web files go through prettier. Each
 tool runs once for all its files. Exit 2 (stderr goes back to the agent) only when ruff leaves
-errors it could not fix. Tooling failures never block: they leave a note and exit 0.
+errors it could not fix. The repo's own copies of these tools, and prettier (whose settings can hold
+code), run only with `FDE_HARNESS_RUN_REPO_CODE=1`: a hook runs outside Codex's sandbox. Tooling
+failures never block: they leave a note and exit 0.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from hooklib import (  # noqa: E402
     Runner,
     default_runner,
+    may_run_repo_code,
     patch_paths,
     payload_cwd,
     read_payload,
@@ -33,15 +36,16 @@ PRETTIER_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".json", ".css"}
 
 
 def commands_for(paths: Iterable[Path], root: Path) -> list[list[str]]:
-    """Formatter commands for `paths`, using the tools installed for the repo at `root`."""
+    """Formatter commands for `paths` in the repo at `root`."""
+    trusted = may_run_repo_code()
     files = list(paths)
     python = [str(p) for p in files if p.suffix.lower() == ".py"]
     web = [str(p) for p in files if p.suffix.lower() in PRETTIER_SUFFIXES]
     commands: list[list[str]] = []
-    ruff = resolve_tool("ruff", root) if python else None
+    ruff = resolve_tool("ruff", root, allow_local=trusted) if python else None
     if ruff:
         commands += [[ruff, "format", *python], [ruff, "check", "--fix", *python]]
-    prettier = resolve_tool("prettier", root) if web else None
+    prettier = resolve_tool("prettier", root) if web and trusted else None
     if prettier:
         commands.append([prettier, "--write", *web])
     return commands

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Stop hook: run the project checks before the agent may finish.
 
+It runs only with `FDE_HARNESS_RUN_REPO_CODE=1` in the person's environment, because a hook runs
+outside Codex's sandbox and the agent can edit the code that the checks start.
+
 The command is `test_command` from `.codex/fde-harness.json`; without one, `make check` when
 `make -n check` succeeds; otherwise the gate skips with a one-line note (planning call 8).
 
@@ -15,7 +18,6 @@ the real one.
 
 from __future__ import annotations
 
-import os
 import shlex
 import subprocess
 import sys
@@ -26,10 +28,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from hooklib import (  # noqa: E402
     INVALID_CONFIG,
+    REPO_CODE_SWITCH,
     InvalidConfig,
     Runner,
     default_runner,
     load_config,
+    may_run_repo_code,
     payload_cwd,
     read_payload,
 )
@@ -37,6 +41,7 @@ from hooklib import (  # noqa: E402
 DEFAULT_COMMAND = ["make", "check"]
 PROBE_COMMAND = ["make", "-n", "check"]
 NO_COMMAND = "fde-harness: no test command configured"
+SWITCHED_OFF = f"fde-harness: checks not run; {REPO_CODE_SWITCH}=1 lets this hook run them"
 INVALID_COMMAND = "fde-harness: invalid test_command in .codex/fde-harness.json"
 GIT_TIMEOUT = 10
 PROBE_TIMEOUT = 10
@@ -105,10 +110,11 @@ def main(stdin: TextIO, err: TextIO, runner: Runner = default_runner) -> int:
     payload = read_payload(stdin)
     if payload.get("stop_hook_active") is True:
         return 0
-    if os.environ.get("FDE_HARNESS_TEST_GATE", "").strip().lower() == "off":
-        return 0
     root = repo_root(payload_cwd(payload), runner)
     if root is None or not has_changes(root, runner):
+        return 0
+    if not may_run_repo_code():
+        err.write(SWITCHED_OFF + "\n")
         return 0
     cwd = root
     try:
