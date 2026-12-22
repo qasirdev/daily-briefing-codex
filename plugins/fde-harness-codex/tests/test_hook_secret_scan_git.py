@@ -150,10 +150,17 @@ def unguarded(tmp_path_factory: pytest.TempPathFactory) -> Path:
         'cd "$(git rev-parse --show-toplevel)" && git commit -m x',
         'cd . && git commit -m "fix (part 1)"',
         "(git commit -m x)",
+        "cd {repo} && git add . && git commit -m x 2>&1 | tail -3",
+        "cd {repo}\ngit add .\ngit commit -m x",
+        "ls | head -3; cd {repo} && git commit -m $(date +%s)",
+        "mkdir -p {repo}/a && cd {repo}/a && git commit -m x || echo failed",
+        "cd {repo} && git commit -m x && cd - && ls | wc -l",
+        "cd {repo}; echo ')' '|'; git commit -m x",
     ],
 )
 def test_commit_in_the_guarded_repo_is_allowed(cmd: str, repo: Path) -> None:
-    assert guard(cmd, repo) == (0, "")
+    (repo / "a").mkdir()
+    assert guard(cmd.format(repo=repo), repo) == (0, "")
 
 
 @pytest.mark.parametrize("cd", ["cd {other}", "cd -- {other}", "pushd {other}", "cd -P {other}"])
@@ -173,12 +180,19 @@ def test_commit_in_an_unguarded_repo_is_blocked(cd: str, repo: Path, unguarded: 
         'cd "$(git rev-parse --show-toplevel)/../other"',
         'PWD=/other; cd "$PWD"',
         "(cd /other && ls)",
-        "cd /other; echo ')'",
         "case x in x) cd /other;; esac",
         "pushd /other && popd",
         "pushd /other && echo popd",
         "pushd /other && popd -n",
         "eval 'cd /other'",
+        "echo `cd /other`",
+        "cd /other | cat",
+        "cd /other & ls",
+        "true || cd /other",
+        "false && cd /other",
+        "echo cd /other",
+        "if false; then cd /other; fi",
+        'cd "$(git rev-parse --show-toplevel)"; cd ../other',
     ],
 )
 def test_unclear_directory_is_blocked_with_advice(steps: str, repo: Path) -> None:
@@ -205,6 +219,15 @@ def test_unclear_directory_without_a_commit_is_allowed(repo: Path) -> None:
         "git -C $(pwd)/../other commit -m x",
         "git -c user.name=$(whoami) commit -m x",
         "git commit -m $(date --no-verify",
+        "git commit -m '`parse` handles tabs' --no-verify",
+        "git commit -m '`parse`' -n",
+        "git commit -m '(' -n",
+        "git commit -m ';' --no-verify",
+        "git commit -m \\; --no-verify",
+        "git commit -F <(echo x) --no-verify",
+        "git commit -m $(date)>log.txt --no-verify",
+        "git --git-dir=$(pwd)/.git commit -n -m x",
+        "git $(echo commit) -n -m x",
     ],
 )
 def test_text_after_an_unquoted_substitution_is_still_checked(cmd: str, repo: Path) -> None:
@@ -216,6 +239,10 @@ def test_text_after_an_unquoted_substitution_is_still_checked(cmd: str, repo: Pa
     [
         "git commit -m $(date +%s)",
         "git commit -m `date +%s` -q",
+        "git commit -m '`parse` handles tabs' -q",
+        "git commit -m '|'; grep -n x notes.txt",
+        "find . -name x -exec echo {} \\; && git commit -m x",
+        'git -C "$(git rev-parse --show-toplevel)" commit -m x',
         "git log $(git merge-base HEAD main)..HEAD",
         "git commit -m $(date); grep -n x notes.txt",
         "git commit -m $(date)&& grep -n x notes.txt",

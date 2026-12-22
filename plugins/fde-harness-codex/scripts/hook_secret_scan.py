@@ -11,8 +11,9 @@ shell, the arguments of `eval`, and `$(git ...)` / backtick substitutions. Text 
 (commit messages, grep patterns, echo text, heredoc bodies) are never re-scanned.
 
 Accepted over-blocks: a pipe into an interpreter or `xargs` in a command that also names `git`
-and `commit`, and a commit (or a subcommand that might be an alias for one) after a `cd` whose
-effect only the shell can work out (`cd $X`, `( )`, `popd`).
+and `commit`, and a commit (or a subcommand that might be an alias for one) after a directory
+change that is not a plain `cd <folder>` joined on by `&&`, `;` or a new line, or with a `-C`
+folder that only the shell can work out.
 """
 
 from __future__ import annotations
@@ -89,6 +90,7 @@ PROTECTED_SECTIONS = {"alias", "include", "includeif", "core"}
 SHORT_CLUSTER = re.compile(r"^-[A-Za-z]+$")
 COMMIT_VALUE_LETTERS = set("mFCctuS")  # the rest of a `git commit -xyz` cluster is their value
 REPO_TOP = "$(git rev-parse --show-toplevel)"  # quoted, as a whole word
+CLOSES = {ord("("): ")", ord("<"): ")", ord(">"): ")"}  # a backtick closes itself
 UNKNOWN_DIR = "$"  # a directory that only the shell can work out
 MOVES = re.compile(r"\b(?:cd|pushd|popd)\b")
 SETUP_HINT = "Run the `setup` skill (in the plugin's own repo: `make setup`)."
@@ -112,6 +114,46 @@ class GitCall:
 
 
 @dataclass
+class Moves:
+    """Follows `cd` through one command line, and says when its effect is not certain.
+
+    Only a plain `cd <folder>` joined on by `&&`, `;` or a new line is trusted. Anything that may
+    skip it or undo it (a pipe, `||`, `&`, `( )`, `popd`, an `if`) leaves the directory unclear,
+    because a wrong guess would let a commit slip past.
+    """
+
+    cds: tuple[str, ...]
+    unclear: bool = False
+    moved: bool = False
+    risky: bool = False  # the current list has a separator other than `&&`
+    after_and: bool = False
+    conditional: bool = False  # a move that runs only if the step before it succeeded
+
+    def separator(self, tok: str) -> None:
+        kind = tok.strip("\n")
+        if tok in {"{", "}"}:
+            return
+        if set(kind) <= {";"}:
+            self.unclear = self.unclear or self.conditional
+            self.risky = self.after_and = False
+        elif kind == "&&":
+            self.after_and = True
+        else:
+            self.risky = True
+            self.unclear = self.unclear or self.moved
+
+    def move(self, target: str, is_command: bool) -> None:
+        self.unclear = self.unclear or self.risky or not is_command
+        self.moved = True
+        self.conditional = self.conditional or self.after_and
+        self.cds = (*self.cds, target)
+
+    @property
+    def path(self) -> tuple[str, ...]:
+        return (UNKNOWN_DIR,) if self.unclear else self.cds
+
+
+@dataclass
 class Parsed:
     calls: list[GitCall] = field(default_factory=list)
     env_git: bool = False
@@ -125,7 +167,47 @@ class Parsed:
         self.interp_fed = self.interp_fed or other.interp_fed
 
 
+class Quoted(str):
+    """A token with quoted or escaped shell punctuation: always a word, never an operator."""
+
+
+# Stand-ins (private-use characters) for quoted punctuation while shlex splits the command.
+HIDE = {ord(ch): 0xE000 + n for n, ch in enumerate(PUNCTUATION)}
+SHOW = {hidden: ch for ch, hidden in HIDE.items()}
+
+
+def _hide_quoted(command: str) -> str:
+    """Swap punctuation that is quoted or escaped for its stand-in."""
+    out: list[str] = []
+    quote = ""
+    i = 0
+    while i < len(command):
+        ch = command[i]
+        following = command[i + 1 : i + 2]
+        if ch == "\\" and quote != "'" and following:
+            if not quote and ord(following) in HIDE:
+                out.append(following.translate(HIDE))
+            else:
+                out.append(ch + following.translate(HIDE))
+            i += 2
+            continue
+        if ch == quote:
+            quote = ""
+        elif not quote and ch in "'\"":
+            quote = ch
+        out.append(ch.translate(HIDE) if quote else ch)
+        i += 1
+    return "".join(out)
+
+
+def _shown(token: str) -> str:
+    shown = token.translate(SHOW)
+    return token if shown == token else Quoted(shown)
+
+
 def _is_control(tok: str) -> bool:
+    if isinstance(tok, Quoted):
+        return False
     return tok in {"{", "}"} or (bool(tok) and all(ch in CONTROL_CHARS for ch in tok))
 
 
@@ -188,15 +270,15 @@ def _strip_heredocs(command: str) -> str:
 def _tokens(command: str) -> list[str]:
     command = _strip_heredocs(command)
     command = command.replace("\\\r\n", " ").replace("\\\n", " ")
-    lex = shlex.shlex(command, posix=True, punctuation_chars=PUNCTUATION)
+    lex = shlex.shlex(_hide_quoted(command), posix=True, punctuation_chars=PUNCTUATION)
     lex.whitespace_split = True
     lex.whitespace = " \t\r"
     lex.commenters = ""
-    return list(lex)
+    return [_shown(token) for token in lex]
 
 
 def _is_redirect(tok: str) -> bool:
-    return bool(tok) and set(tok) <= REDIRECT_CHARS and ("<" in tok or ">" in tok)
+    return _is_control(tok) and set(tok) <= REDIRECT_CHARS and ("<" in tok or ">" in tok)
 
 
 def _shell_code_index(tokens: list[str], i: int) -> int | None:
@@ -245,13 +327,15 @@ def _substitutions(tok: str) -> list[str]:
 
 
 def _substitution_end(tokens: list[str], i: int) -> int | None:
-    """Index after the unquoted `$(...)` or backtick substitution that opens at tokens[i]."""
+    """Index after the unquoted `$(...)`, `<(...)` or backtick substitution opening at tokens[i]."""
+    if not _is_control(tokens[i]):
+        return None
     if tokens[i].startswith("`"):
-        ends = (k for k in range(i + 1, len(tokens)) if "`" in tokens[k])
+        ends = (k for k in range(i + 1, len(tokens)) if _is_control(tokens[k]) and "`" in tokens[k])
         end = i if tokens[i].count("`") > 1 else next(ends, None)
         if end is None:
             return None  # it closes a substitution that this command is inside
-    elif tokens[i].startswith("(") and tokens[i - 1].endswith("$"):
+    elif tokens[i] in {"<(", ">("} or (tokens[i][0] == "(" and tokens[i - 1].endswith("$")):
         depth, end = 0, None
         for k in range(i, len(tokens)):
             if _is_control(tokens[k]):
@@ -275,9 +359,12 @@ def _join_substitutions(tokens: list[str], i: int) -> list[str]:
     while i < len(tokens):
         end = _substitution_end(tokens, i)
         if end is not None:
-            if tokens[i].startswith("`"):
+            if tokens[i][0] != "(":  # `$(` already left its `$` behind
                 out.append(UNKNOWN_DIR)
-            if tokens[end - 1][-1] not in ")`":
+            glued = tokens[end - 1].rpartition(tokens[i][0].translate(CLOSES))[2]
+            if _is_redirect(glued):
+                out.append(glued)
+            elif glued:
                 break  # a separator is glued to the closing mark, as in `$(date);`
             i = end
             continue
@@ -334,7 +421,7 @@ def _cd_target(tokens: list[str], i: int) -> str:
         return "~" if _base(tokens[i]) == "cd" else UNKNOWN_DIR
     target = tokens[j]
     if target == REPO_TOP:
-        return "."
+        return target
     return UNKNOWN_DIR if target[:1] in {"-", "+"} or re.search(r"[$`]", target) else target
 
 
@@ -357,9 +444,7 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
     first: str | None = None  # command word of the current simple command
     piped = False
     target = False
-    # A `cd` inside `( )` ends with it, and quoting is lost by now, so `( )` or `popd` together
-    # with a move leaves the directory unclear. Guessing would let a commit slip past.
-    moves = parens = unclear = False
+    where = Moves(cds)
     i = 0
     while i < len(tokens):
         tok = tokens[i]
@@ -371,7 +456,7 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
             continue
         if _is_control(tok):
             piped = tok in {"|", "|&"}
-            parens = parens or "(" in tok or ")" in tok
+            where.separator(tok)
             first, target = None, False
             i += 1
             continue
@@ -382,12 +467,12 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
             if piped and _base(tok) in INTERPRETERS:
                 out.interp_fed = True
         for body in _substitutions(tok):
-            _nested(out, body, cds, depth)
+            _nested(out, body, where.path, depth)
         base = _base(tok)
         if base in SHELLS:
             j = _shell_code_index(tokens, i)
             if j is not None:
-                _nested(out, tokens[j], cds, depth)
+                _nested(out, tokens[j], where.path, depth)
                 i = j + 1
                 continue
         elif base == "eval":
@@ -395,8 +480,8 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
             while k < len(tokens) and not _is_control(tokens[k]):
                 k += 1
             code = " ".join(tokens[i + 1 : k])
-            unclear = unclear or MOVES.search(code) is not None
-            _nested(out, code, cds, depth)
+            _nested(out, code, where.path, depth)
+            where.unclear = where.unclear or MOVES.search(code) is not None
             i = k
             continue
         if ENV_GIT.match(tok):
@@ -404,15 +489,12 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
         if ENV_DANGER.match(tok):
             out.env_danger = True
         if base in {"cd", "pushd"}:
-            moves = True
-            cds = (*cds, _cd_target(tokens, i))
+            where.move(_cd_target(tokens, i), is_command=first is tok)
         elif base == "popd":
-            unclear = True
+            where.unclear = True
         elif base == "git":
-            out.calls.append(_git_call(_join_substitutions(tokens, i), 0, cds))
+            out.calls.append(_git_call(_join_substitutions(tokens, i), 0, where.path))
         i += 1
-    if unclear or (moves and parens):
-        out.calls = [replace(call, cd_paths=(UNKNOWN_DIR,)) for call in out.calls]
     return out
 
 
@@ -473,10 +555,14 @@ def _touches_hooks_or_alias(call: GitCall) -> bool:
 
 def _repo_dir(call: GitCall, cwd: Path) -> Path:
     d = cwd
-    known = True
+    known, at_top = True, False
     for rel in (*call.cd_paths, *call.c_paths):
+        if rel == REPO_TOP:
+            at_top = True  # the same repo as `d`, but not the same folder
+            continue
         path = Path(rel).expanduser()
-        known = "$" not in rel and "`" not in rel and (known or path.is_absolute())
+        certain = path.is_absolute() or (known and not at_top)
+        known, at_top = certain and "$" not in rel and "`" not in rel, False
         d = d / path
     if not known:
         raise Blocked(f"cannot tell which repository this uses; {RUN_ALONE}")
@@ -649,6 +735,8 @@ def _check(command: str, cwd: Path, runner: Runner) -> None:
             continue
         if not sub or sub in BUILTINS:
             continue
+        if re.search(r"[$`/]", sub):  # left over from an option such as `--git-dir=$(pwd)/.git`
+            raise Blocked(UNPARSEABLE)
         if _has_config(call):
             raise Blocked("-c / --config-env on a git alias or non-builtin is not allowed.")
         repo = _repo_dir(call, cwd)
