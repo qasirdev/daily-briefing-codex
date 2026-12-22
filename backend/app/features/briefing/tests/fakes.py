@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -14,6 +15,7 @@ from backend.app.features.briefing.schema import Briefing, BriefingInputs, Event
 from backend.app.features.calendar.fixture import FixtureCalendarSource
 from backend.app.features.calendar.source import CalendarEvent, CalendarSource
 from backend.app.features.llm.client import LlmClient, LlmUsage
+from backend.app.features.review.testing import FakeReviewer
 from backend.app.features.runs.limits import TERMINAL_ERROR_CODES, ReserveResult, RunLimits
 from backend.app.features.runs.repo import RunState
 
@@ -112,6 +114,7 @@ class MemoryRuns:
     def __init__(self) -> None:
         self.days: dict[uuid.UUID, date] = {}
         self.states: dict[uuid.UUID, RunState] = {}
+        self.verdicts: dict[uuid.UUID, str | None] = {}
         self.steps: list[tuple[str, str, dict[str, Any]]] = []
         self.calls = 0
         self.cost = Decimal(0)
@@ -156,6 +159,7 @@ class MemoryRuns:
         self, run_id: uuid.UUID, status: Any, verdict: Any, error_code: str | None
     ) -> None:
         self.states[run_id] = RunState(status, error_code)
+        self.verdicts[run_id] = verdict
 
     async def run_ids_before(self, cutoff: date) -> list[uuid.UUID]:
         return [run_id for run_id, day in self.days.items() if day < cutoff]
@@ -168,6 +172,14 @@ class MemoryRuns:
         self.states[run_id] = RunState("in_progress", None)
         return True
 
+    def step_names(self) -> list[str]:
+        """In order; the two reviewers work side by side, so their order is not kept."""
+        names = [name for name, _, _ in self.steps]
+        for n in range(len(names) - 1):
+            if names[n : n + 2] == ["critique", "verify"]:
+                names[n : n + 2] = ["verify", "critique"]
+        return names
+
     def named(self, name: str) -> list[tuple[str, dict[str, Any]]]:
         return [(status, detail) for step, status, detail in self.steps if step == name]
 
@@ -175,6 +187,7 @@ class MemoryRuns:
 def make_deps(
     planner: LlmClient,
     *,
+    reviewers: Sequence[LlmClient] | None = None,
     tasks: Tasks | None = None,
     calendar: CalendarSource | None = None,
     store: MemoryStore | None = None,
@@ -182,10 +195,16 @@ def make_deps(
     limits: RunLimits | None = None,
     tracer: Tracer | None = None,
 ) -> GraphDeps:
+    verifier, critic, adversary = reviewers or [FakeReviewer() for _ in range(3)]
     return GraphDeps(
         load_tasks=tasks or Tasks(),
         calendar=calendar or FixtureCalendarSource([STANDUP]),
-        agents={"planner": planner},
+        agents={
+            "planner": planner,
+            "verifier": verifier,
+            "critic": critic,
+            "adversary": adversary,
+        },
         store=store or MemoryStore(),
         runs=runs or MemoryRuns(),
         limits=limits or RunLimits(),

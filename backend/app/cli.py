@@ -89,7 +89,7 @@ def _graph_deps(settings: Settings, sessions: Sessions, calendar: CalendarSource
     return GraphDeps(
         load_tasks=lambda: open_tasks(sessions),
         calendar=calendar,
-        agents={"planner": client_for(settings, "planner")},
+        agents={role: client_for(settings, role) for role in AGENT_ROLES},
         store=SqlBriefingStore(sessions),
         runs=RunStore(sessions),
         limits=RunLimits.from_settings(settings),
@@ -143,6 +143,8 @@ async def _run(settings: Settings, day: date, resume: uuid.UUID | None, force: b
 def _report(result: RunResult) -> None:
     print(f"run: {result.run_id}\nstatus: {result.status}")
     print(f"items: {result.items}\nfocus blocks: {result.blocks}")
+    if result.verdict == "escalate":
+        print("held: check this briefing before you rely on it")
     if result.error_code:
         print(f"error: {result.error_code}")
     if result.problems:

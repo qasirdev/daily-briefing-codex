@@ -18,6 +18,7 @@ from backend.app.features.config.settings import Settings
 from backend.app.features.db.session import libpq_url
 from backend.app.features.llm.client import LlmError
 from backend.app.features.llm.fake import FakeLlm
+from backend.app.features.review.testing import FakeReviewer
 from backend.app.features.web.testing import web_settings
 
 EMPTY = '{"date": "2026-12-14", "items": [], "blocks": []}'
@@ -41,7 +42,9 @@ def planner(
         fake = FakeLlm(replies)
         chosen = Settings(database_url=db_url, **settings)
         monkeypatch.setattr(cli, "load_settings", lambda **_: chosen)
-        monkeypatch.setattr(cli, "client_for", lambda *_: fake)
+        monkeypatch.setattr(
+            cli, "client_for", lambda _, role: fake if role == "planner" else FakeReviewer()
+        )
         return fake
 
     return script
@@ -77,10 +80,11 @@ def test_failed_run_exits_1_and_can_be_resumed_by_id(
 def test_spent_budget_starts_a_new_run_next_time(
     planner: Callable[..., FakeLlm], capsys: Out
 ) -> None:
-    planner("no", EMPTY, run_max_llm_calls=1)
+    planner("no", run_max_llm_calls=1)
     assert cli.main(RUN) == 1
     first = capsys.readouterr().out
     assert field(first, "error") == "budget_calls"
+    planner(EMPTY)
     assert cli.main(RUN) == 0
     assert field(capsys.readouterr().out, "run") != field(first, "run")
 
@@ -150,13 +154,16 @@ def test_killed_run_resumes(planner: Callable[..., FakeLlm], db_url: str, capsys
     assert field(out, "resuming") == field(out, "run")
     with psycopg.connect(libpq_url(db_url)) as conn:
         steps = conn.execute("SELECT name, status FROM run_steps ORDER BY id").fetchall()
-        assert conn.execute("SELECT llm_calls FROM runs").fetchall() == [(2,)]
-    assert steps == [
+        assert conn.execute("SELECT llm_calls FROM runs").fetchall() == [(4,)]
+    reviews = [("critique", "ok"), ("verify", "ok")]  # at the same time, so in either order
+    assert sorted(steps[5:7]) == reviews
+    assert steps[:5] + steps[7:] == [
         ("load_inputs", "ok"),
         ("screen", "ok"),
         ("plan", "unknown"),
         ("plan", "ok"),
         ("validate", "ok"),
+        ("decide", "ok"),
         ("persist", "ok"),
     ]
 

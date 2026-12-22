@@ -40,7 +40,8 @@ from backend.app.features.runs.limits import RunLimits
 from backend.app.features.runs.repo import RunState, RunStore
 
 _REAL_STORE_FITS: type[RunRecorder] = RunStore  # checked by mypy
-STEPS = ["load_inputs", "screen", "plan", "validate", "persist"]
+REVIEWS = ["verify", "critique"]  # side by side; test_review_run.py stops them
+STEPS = ["load_inputs", "screen", "plan", "validate", *REVIEWS, "decide", "persist"]
 
 
 class Killed(BaseException):
@@ -54,11 +55,12 @@ async def test_good_reply_is_saved() -> None:
     )
     assert (result.status, result.items, result.blocks) == ("succeeded", 2, 1)
     assert list(store.saved) == [result.run_id]
-    assert [(name, status) for name, status, _ in runs.steps] == [(s, "ok") for s in STEPS]
+    assert runs.step_names() == STEPS
+    assert {status for _, status, _ in runs.steps} == {"ok"}
     assert runs.states[result.run_id] == RunState("succeeded", None)
     ((_, detail),) = runs.named("plan")
     assert detail["model"] == "fake/model" and detail["cost_usd"] == 0.001
-    assert (runs.calls, runs.cost, runs.degraded) == (1, Decimal("0.001"), False)
+    assert (runs.calls, runs.cost, runs.degraded) == (3, Decimal("0.001"), False)
 
 
 async def test_bad_reply_is_repaired() -> None:
@@ -99,7 +101,7 @@ async def test_permanent_calendar_failure_fails_the_run(error: Exception, code: 
     assert planner.calls == []
 
 
-@pytest.mark.parametrize("position", range(len(STEPS)))
+@pytest.mark.parametrize("position", [n for n, s in enumerate(STEPS) if s not in REVIEWS])
 async def test_run_killed_in_any_step_resumes_there(position: int) -> None:
     """The step's record is its last act, so dying there loses the step but nothing before it."""
     step = STEPS[position]
@@ -126,7 +128,7 @@ async def test_run_killed_in_any_step_resumes_there(position: int) -> None:
     assert list(store.saved) == [run_id]
     # Each other step ran once; the one that died is noted, then runs again.
     expected = [*STEPS[:position], step, *STEPS[position:]]
-    assert [name for name, _, _ in runs.steps] == expected
+    assert runs.step_names() == expected
     assert runs.steps[position][1:] == ("unknown", {"reason": "interrupted"})
     assert tasks.calls == (2 if step == "load_inputs" else 1)
     assert len(planner.calls) == (2 if step == "plan" else 1)
@@ -220,7 +222,7 @@ async def test_timeout_stops_the_run_and_can_be_resumed() -> None:
     assert (first.status, first.error_code) == ("failed", "run_timeout")
     assert (await resume_run(deps, saver, first.run_id)).status == "succeeded"
     assert [status for status, _ in runs.named("plan")] == ["timeout", "ok"]
-    assert runs.calls == 2  # the call that timed out still counts
+    assert runs.calls == 4  # the call that timed out still counts
 
 
 async def test_cancelled_run_is_recorded_and_the_cancel_passed_on() -> None:

@@ -2,7 +2,7 @@
 
 A personal daily briefing built from your tasks and calendar, inside a **Codex-native harness**: `AGENTS.md` rules, skills, agents, command rules, hooks and an installable plugin.
 
-> **Status: phase 1 of 4.** One planner agent writes a cited briefing, which you read in the browser. The next phases add independent reviewer agents, actions you approve, and delivery.
+> **Status: phase 2 of 4.** A planner agent writes a cited briefing, reviewer agents check it, and you read it in the browser. The next phases add actions you approve, and delivery.
 
 ## The harness
 
