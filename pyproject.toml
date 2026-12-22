@@ -1,0 +1,43 @@
+[project]
+name = "daily-briefing-codex"
+version = "0.1.0"
+description = "A personal multi-agent daily briefing with a Codex-native harness"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "mypy",
+    "pytest",
+    "pyyaml",
+    "ruff",
+    "types-pyyaml",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "plugins/fde-harness-codex/tests"]
+pythonpath = ["plugins/fde-harness-codex/scripts", "."]
+addopts = "--import-mode=importlib"
+
+[tool.mypy]
+strict = true
+files = ["plugins/fde-harness-codex/scripts"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = ["**/*.md"]
+extend-include = ["plugins/fde-harness-codex/githooks/pre-commit"]
+
+# Hook scripts run under whatever python3 the machine has, so they stay 3.9-compatible.
+[tool.ruff.per-file-target-version]
+"plugins/fde-harness-codex/**" = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"plugins/fde-harness-codex/scripts/*" = ["S603", "S607"]
+"plugins/fde-harness-codex/githooks/*" = ["S603", "S607"]
+"**/tests/*" = ["S101", "S603", "S607"]
+"tests/*" = ["S101", "S603", "S607"]

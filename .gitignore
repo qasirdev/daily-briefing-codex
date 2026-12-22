@@ -1,6 +1,11 @@
 # Private working notes
 docs/assets/
 
+# Local tool configuration (the shared harness is AGENTS.md, .codex/ and .agents/)
+CLAUDE.md
+.claude/
+.superpowers/
+
 # macOS
 .DS_Store
 
@@ -22,8 +27,8 @@ sbom.*.json
 .devdb/
 eval-report.json
 
-# Node (the pinned Claude Code CLI of the CI plugin job lives in plugins/fde-harness/ci)
+# Node
 node_modules/
 
-# eval-writer drafts: unfinished, never loaded; the human moves a finished one into golden/
+# Eval drafts: unfinished, never loaded; a human moves a finished one into golden/
 backend/app/features/evals/drafts/

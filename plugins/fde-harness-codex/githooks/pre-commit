@@ -1,0 +1,77 @@
+#!/usr/bin/env -S python3 -I
+"""Git pre-commit hook: scan staged changes with gitleaks. Fails closed.
+
+Standalone and stdlib-only: the `setup` skill copies this one file into a repo's `.githooks/`.
+gitleaks is looked up on PATH only, never in the repo (a planted binary must not run).
+
+Isolated mode (`-I` in the shebang) keeps the hooks dir and `PYTHON*` variables out of the
+import path, so a planted `shutil.py` or `.pyc` beside this file cannot replace the stdlib.
+Where `env -S` is missing, or when run as `python3 pre-commit`, the script dir and `''` are
+removed from `sys.path` before any other import (`sys` is built in and cannot be shadowed);
+that fallback cannot ignore `PYTHONPATH`, which only `-I` does.
+"""
+
+import sys
+
+if __name__ == "__main__":
+    if not sys.flags.isolated and not getattr(sys.flags, "safe_path", False):
+        del sys.path[0]  # the script's own directory
+    sys.path[:] = [entry for entry in sys.path if entry]
+
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+from collections.abc import Callable, Sequence  # noqa: E402
+from pathlib import Path  # noqa: E402
+from typing import TextIO  # noqa: E402
+
+Runner = Callable[[Sequence[str], Path, float], "subprocess.CompletedProcess[str]"]
+
+
+def default_runner(
+    argv: Sequence[str], cwd: Path, timeout: float
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        list(argv), cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False
+    )
+
+
+TIMEOUT_S = 120.0
+INSTALL_HINT = "gitleaks not found, cannot scan for secrets. Install it: brew install gitleaks"
+
+
+def run_precommit(runner: Runner, which: "Callable[[str], str | None]", err: TextIO) -> int:
+    gitleaks = which("gitleaks")
+    if gitleaks is None:
+        err.write(f"pre-commit: {INSTALL_HINT}\n")
+        return 1
+    try:
+        top = runner(["git", "rev-parse", "--show-toplevel"], Path.cwd(), 10.0)
+        if top.returncode != 0 or not top.stdout.strip():
+            err.write("pre-commit: cannot determine repository root.\n")
+            return 1
+        root = Path(top.stdout.strip())
+        result = runner(
+            [gitleaks, "git", "--pre-commit", "--staged", "--redact", "--no-banner"],
+            root,
+            TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        err.write("pre-commit: secret scan timed out.\n")
+        return 1
+    except OSError as exc:
+        err.write(f"pre-commit: secret scan failed to run: {exc}\n")
+        return 1
+    if result.returncode != 0:
+        err.write("pre-commit: gitleaks found potential secrets (or failed).\n")
+        err.write(result.stdout)
+        err.write(result.stderr)
+        return 1
+    return 0
+
+
+def main() -> int:
+    return run_precommit(default_runner, shutil.which, sys.stderr)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
