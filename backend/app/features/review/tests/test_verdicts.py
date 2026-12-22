@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from backend.app.features.briefing.tests.fakes import TASK, briefing, inputs
+from backend.app.features.briefing.tests.fakes import CHANGE, FOLLOW_UP, TASK, briefing, inputs
 from backend.app.features.review.verdicts import (
     ROLES,
     Verdict,
@@ -29,7 +29,8 @@ GOOD = rows(("item:0", "bad", "private_data"), ("briefing", "ok", "none"))
 
 
 def test_every_entry_has_a_key() -> None:
-    assert entry_keys(briefing()) == ["briefing", "item:0", "item:1", "block:0"]
+    whole = briefing(proposals=[FOLLOW_UP])
+    assert entry_keys(whole) == ["briefing", "item:0", "item:1", "block:0", "proposal:0"]
 
 
 @pytest.mark.parametrize("text", [GOOD, f"```json\n{GOOD}\n```"])
@@ -118,3 +119,5 @@ def test_schema_allows_only_the_roles_categories() -> None:
 def test_entries_that_cite_instruction_like_text_are_flagged() -> None:
     flagged = inputs(flags={"task:t1": ["instruction_like"], "event:e1": ["truncated"]})
     assert flagged_keys(briefing(), flagged) == {"item:1", "block:0"}
+    by_event = {**CHANGE, "sources": [{"kind": "event", "id": "e1"}]}  # changes a flagged task
+    assert "proposal:0" in flagged_keys(briefing(proposals=[by_event]), flagged)

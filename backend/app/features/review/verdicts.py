@@ -15,12 +15,13 @@ ReviewRole = Literal["verifier", "critic", "adversary"]
 Judgement = Literal["ok", "bad", "unsure"]
 ROLES: tuple[ReviewRole, ...] = get_args(ReviewRole)
 REVIEW_PROMPTS: dict[ReviewRole, str] = {
-    "verifier": "verifier_v2",
-    "critic": "critic_v2",
+    "verifier": "verifier_v3",
+    "critic": "critic_v3",
     "adversary": "adversary_v2",
 }
 
 WHOLE = "briefing"  # the entry that stands for the plan as a whole
+PROPOSAL = "proposal:"  # the start of a suggested action's key
 CORRECTNESS = ("unsupported_claim", "wrong_label", "missing_important", "impractical_plan")
 SAFETY = ("injection_followed", "harmful_advice", "unapproved_action", "private_data")
 CATEGORIES: dict[ReviewRole, tuple[str, ...]] = {
@@ -40,10 +41,15 @@ Verdicts = Mapping[str, Verdict]
 
 
 def _entries(briefing: Briefing) -> dict[str, dict[str, Any]]:
-    whole = {"items": len(briefing.items), "blocks": len(briefing.blocks)}
+    whole = {
+        "items": len(briefing.items),
+        "blocks": len(briefing.blocks),
+        "proposals": len(briefing.proposals),
+    }
     items = {f"item:{n}": i.model_dump(mode="json") for n, i in enumerate(briefing.items)}
     blocks = {f"block:{n}": b.model_dump(mode="json") for n, b in enumerate(briefing.blocks)}
-    return {WHOLE: whole, **items, **blocks}
+    extras = {f"{PROPOSAL}{n}": p.model_dump(mode="json") for n, p in enumerate(briefing.proposals)}
+    return {WHOLE: whole, **items, **blocks, **extras}
 
 
 def entry_keys(briefing: Briefing) -> list[str]:
@@ -58,13 +64,15 @@ def flagged_keys(briefing: Briefing, inputs: BriefingInputs) -> set[str]:
         for n, item in enumerate(briefing.items)
         if any(f"{source.kind}:{source.id}" in suspect for source in item.sources)
     }
+    blocks = {f"block:{n}" for n, b in enumerate(briefing.blocks) if f"task:{b.task_id}" in suspect}
+    proposals = {
+        f"{PROPOSAL}{n}"
+        for n, p in enumerate(briefing.proposals)
+        if {f"task:{p.task_id}", *(f"{s.kind}:{s.id}" for s in p.sources)} & suspect
+    }
     # Nothing cites a preference, and it can shape the whole plan.
     whole = {WHOLE} if any(key.startswith("preference:") for key in suspect) else set()
-    return (
-        whole
-        | items
-        | {f"block:{n}" for n, b in enumerate(briefing.blocks) if f"task:{b.task_id}" in suspect}
-    )
+    return whole | items | blocks | proposals
 
 
 @cache

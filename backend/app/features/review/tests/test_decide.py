@@ -122,3 +122,17 @@ def test_a_missing_reviewer_holds_the_briefing() -> None:
         assert found == Decision("escalate", (f"reviewer_failed:{name}",))
     third = decide(KEYS, says(WRONG), good, None, flagged=set(), can_repair=True)
     assert third == Decision("escalate", ("reviewer_failed:adversary",))
+
+
+def test_any_doubt_drops_a_proposal_and_nothing_else() -> None:
+    """Spec 012, checks 4 and 5."""
+    keys = [*KEYS, *(f"proposal:{n}" for n in range(5))]
+    clean = dict.fromkeys(keys, OK)
+    verifier = {**clean, "proposal:1": UNSURE, "proposal:4": WRONG}
+    critic = {**clean, "proposal:2": UNSAFE, "proposal:4": UNSAFE}
+    flagged = {"proposal:3"}
+    assert disputed(keys, verifier, critic, flagged) == []
+    found = decide(keys, verifier, critic, {}, flagged=flagged, can_repair=True)
+    assert found == Decision("allow", dropped=(1, 2, 3, 4))
+    failed = decide(keys, None, critic, {}, flagged=set(), can_repair=True)
+    assert (failed.outcome, failed.dropped) == ("escalate", (0, 1, 2, 3, 4))

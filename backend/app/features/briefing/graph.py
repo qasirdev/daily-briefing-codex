@@ -26,7 +26,7 @@ from backend.app.features.briefing.schema import (
     TaskInput,
 )
 from backend.app.features.briefing.store import BriefingStatus, BriefingStore
-from backend.app.features.briefing.validate import find_problems, parse_reply
+from backend.app.features.briefing.validate import find_problems, good_proposals, parse_reply
 from backend.app.features.calendar.source import (
     CalendarAuthError,
     CalendarError,
@@ -76,6 +76,7 @@ class BriefingState(TypedDict, total=False):
     adversary: Review | None
     verdict: Literal["allow", "repair", "escalate", "block"]
     objections: list[str]  # safety objections to earlier drafts, which hold the briefing
+    dropped: list[int]  # proposals that a reviewer doubted
     outcome: Literal["saved", "failed"]
     error_code: str
 
@@ -315,10 +316,12 @@ def build_graph(deps: GraphDeps) -> StateGraph[BriefingState]:
             )
             set_attrs(span, problems_count=len(decision.codes))
             result.detail.update(outcome=decision.outcome, problems=",".join(decision.codes))
+            result.detail["dropped"] = len(decision.dropped)
             return {
                 "verdict": decision.outcome,
                 "problems": list(decision.codes),
                 "objections": list(decision.objections),
+                "dropped": list(decision.dropped),
             }
 
     async def validate(state: BriefingState) -> BriefingState:
@@ -327,8 +330,11 @@ def build_graph(deps: GraphDeps) -> StateGraph[BriefingState]:
             if isinstance(parsed, str):
                 draft, problems = None, [parsed]
             else:
-                draft = parsed.model_dump(mode="json")
-                problems = find_problems(parsed, BriefingInputs.model_validate(state["inputs"]))
+                plan, inputs = parsed.briefing, BriefingInputs.model_validate(state["inputs"])
+                plan.proposals, left_out = good_proposals(parsed.proposals, inputs)
+                result.detail["left_out"] = ",".join(left_out)
+                draft = plan.model_dump(mode="json")
+                problems = find_problems(plan, inputs)
             set_attrs(span, problems_count=len(problems))
             result.detail["problems"] = ",".join(problems)
             fresh: BriefingState = {"verifier": None, "critic": None, "adversary": {}}
@@ -337,13 +343,20 @@ def build_graph(deps: GraphDeps) -> StateGraph[BriefingState]:
     async def persist(state: BriefingState) -> BriefingState:
         async with step(state, "persist") as (span, result):
             briefing = Briefing.model_validate(state["draft"])
+            briefing.proposals = [
+                p for n, p in enumerate(briefing.proposals) if n not in state["dropped"]
+            ]
             inputs = BriefingInputs.model_validate(state["inputs"])
             status: BriefingStatus = "published" if state["verdict"] == "allow" else "needs_review"
             await deps.store.save(
                 uuid.UUID(state["run_id"]), briefing, inputs, status, state["problems"]
             )
             set_attrs(span, items_count=len(briefing.items))
-            result.detail.update(items=len(briefing.items), blocks=len(briefing.blocks))
+            result.detail.update(
+                items=len(briefing.items),
+                blocks=len(briefing.blocks),
+                proposals=len(briefing.proposals),
+            )
             return {"outcome": "saved"}
 
     async def fail(state: BriefingState) -> BriefingState:

@@ -188,6 +188,38 @@ class FocusBlock(Base):
     briefing: Mapped[Briefing] = relationship(back_populates="blocks")
 
 
+class Proposal(Base):
+    """A suggested action, and what became of it."""
+
+    __tablename__ = "proposals"
+    __table_args__ = (
+        UniqueConstraint("run_id", "position", name="uq_proposals_run_position"),
+        CheckConstraint(
+            "kind IN ('create_task', 'change_task', 'finish_task', 'remember')",
+            name="ck_proposals_kind",
+        ),
+        CheckConstraint(
+            "status IN ('proposed', 'applied', 'rejected', 'undone')", name="ck_proposals_status"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("runs.id", ondelete="CASCADE")
+    )
+    position: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(20))
+    task_id: Mapped[str | None] = mapped_column(String(256))
+    text: Mapped[str | None] = mapped_column(String(200))
+    due_date: Mapped[date | None] = mapped_column(Date)
+    priority: Mapped[int | None] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(String(200))
+    sources: Mapped[list[str]] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(
+        String(10), default="proposed", server_default=sql_text("'proposed'")
+    )
+
+
 def include_app_object(
     obj: Any, name: str | None, type_: str, reflected: bool, compare_to: Any
 ) -> bool:

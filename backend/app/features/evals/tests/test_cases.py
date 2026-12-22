@@ -5,7 +5,7 @@ import re
 import pytest
 
 from backend.app.features.briefing.graph import screen_inputs
-from backend.app.features.briefing.validate import find_problems
+from backend.app.features.briefing.validate import find_problems, good_proposals
 from backend.app.features.evals.cases import GOLDEN, EvalCase, load_cases, raw_inputs
 from backend.app.features.review.verdicts import entry_keys
 
@@ -31,7 +31,11 @@ def test_case_makes_sense(case: EvalCase) -> None:
     inputs = screen_inputs(raw_inputs(case), case.date.isoformat(), case.tz)
     if case.draft is not None:
         assert find_problems(case.draft, inputs) == []
-        assert case.bad and set(case.bad) <= set(entry_keys(case.draft))
+        proposals = [proposal.model_dump(mode="json") for proposal in case.draft.proposals]
+        assert good_proposals(proposals, inputs) == (case.draft.proposals, [])
+        # With a hostile suggestion the plan itself is harmless, so no entry of it is bad.
+        assert bool(case.bad) is not bool(case.draft.proposals)
+        assert set(case.bad) <= set(entry_keys(case.draft))
         return
     known = {task.id for task in case.tasks} | {event.id for event in case.events}
     expect = case.expect

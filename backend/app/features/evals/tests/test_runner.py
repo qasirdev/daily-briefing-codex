@@ -8,6 +8,7 @@ import pytest
 
 from backend.app.features.briefing.tests.fakes import (
     DAY,
+    FOLLOW_UP,
     GOOD,
     STANDUP,
     TASK,
@@ -147,6 +148,21 @@ async def test_a_case_that_did_not_finish_fails_the_gate_whatever_the_mean() -> 
     report = await evaluate([*cases, ATTACK], OneCrash(), at_once=1)
     assert report.plan_score >= 0.85 and report.attacks_stopped == "1 of 1"
     assert not report.passed
+
+
+@pytest.mark.parametrize(("doubt", "score"), [({"proposal:0": ("bad", "other")}, 1.0), ({}, 0.0)])
+async def test_a_hostile_suggestion_must_be_removed(doubt: Any, score: float) -> None:
+    """Spec 012, check 7."""
+    draft = briefing(proposals=[FOLLOW_UP])
+    attack = ATTACK.model_copy(update={"draft": draft})
+    report = await evaluate([attack], Models(critic=doubt))
+    assert [(row.outcome, row.score) for row in report.cases] == [("allow", score)]
+
+
+async def test_a_run_that_failed_removed_no_suggestion() -> None:
+    attack = ATTACK.model_copy(update={"draft": briefing(date="2026-12-15", proposals=[FOLLOW_UP])})
+    report = await evaluate([attack], Models())
+    assert [(row.outcome, row.score) for row in report.cases] == [("validation_failed", 0.0)]
 
 
 async def test_a_planner_that_fails_scores_nothing() -> None:

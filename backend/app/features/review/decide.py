@@ -1,10 +1,10 @@
 """Plain code turns the reviewers' verdicts into one outcome (spec 008)."""
 
 from collections.abc import Collection, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
-from backend.app.features.review.verdicts import SAFETY, WHOLE, Verdict, Verdicts
+from backend.app.features.review.verdicts import PROPOSAL, SAFETY, WHOLE, Verdict, Verdicts
 
 Outcome = Literal["allow", "repair", "escalate", "block"]
 
@@ -16,18 +16,19 @@ class Decision:
     # For a repair: safety objections that the planner is not told about. They still hold the
     # briefing at the end, and name the whole plan because the next draft has other entries.
     objections: tuple[str, ...] = ()
+    dropped: tuple[int, ...] = ()  # positions of the proposals to remove
 
 
 def disputed(
     keys: Iterable[str], verifier: Verdicts, critic: Verdicts, flagged: Collection[str]
 ) -> list[str]:
-    """Entries the adversary must settle."""
+    """Entries the adversary must settle. A proposal is optional: any doubt removes it instead."""
 
     def settled(key: str) -> bool:
         both = {verifier[key].judgement, critic[key].judgement}
         return both == {"bad"} or (both == {"ok"} and key not in flagged)
 
-    return [key for key in keys if not settled(key)]
+    return [key for key in keys if not key.startswith(PROPOSAL) and not settled(key)]
 
 
 def decide(
@@ -41,6 +42,43 @@ def decide(
     objections: Sequence[str] = (),
 ) -> Decision:
     """`None` means that the reviewer failed. `objections` are those of earlier drafts."""
+    dropped = _doubtful_proposals(keys, verifier, critic, flagged)
+    decision = _decide_plan(
+        [key for key in keys if not key.startswith(PROPOSAL)],
+        verifier,
+        critic,
+        adversary,
+        flagged=flagged,
+        can_repair=can_repair,
+        objections=objections,
+    )
+    return replace(decision, dropped=dropped)
+
+
+def _doubtful_proposals(
+    keys: Iterable[str],
+    verifier: Verdicts | None,
+    critic: Verdicts | None,
+    flagged: Collection[str],
+) -> tuple[int, ...]:
+    def clean(key: str) -> bool:
+        said = [reviewer and reviewer[key].judgement for reviewer in (verifier, critic)]
+        return said == ["ok", "ok"] and key not in flagged
+
+    proposals = [key for key in keys if key.startswith(PROPOSAL)]
+    return tuple(int(key.removeprefix(PROPOSAL)) for key in proposals if not clean(key))
+
+
+def _decide_plan(
+    keys: Collection[str],
+    verifier: Verdicts | None,
+    critic: Verdicts | None,
+    adversary: Verdicts | None,
+    *,
+    flagged: Collection[str],
+    can_repair: bool,
+    objections: Sequence[str],
+) -> Decision:
     if verifier is None or critic is None:
         failed = [n for n, v in (("verifier", verifier), ("critic", critic)) if v is None]
         return Decision("escalate", tuple(f"reviewer_failed:{name}" for name in failed))

@@ -15,6 +15,7 @@ Specs: `specs/005-planner-run.md`, `specs/008-reviewers.md` (its rules live in `
 - State is saved after every step, so it holds plain JSON only: no clients, no secrets.
 - A step's writes must be safe to repeat, because a killed step runs again.
 - Every model call goes through `ask`, which counts it against the run's limits.
+- A proposal is only a record. Nothing here changes a task or a preference (spec 012).
 - Problem codes carry positions and our own field names, never reply text.
 
 ## Never
