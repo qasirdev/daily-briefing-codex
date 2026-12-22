@@ -152,6 +152,11 @@ def unguarded(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "(git commit -m x)",
         "cd {repo} && git add . && git commit -m x 2>&1 | tail -3",
         "cd {repo}\ngit add .\ngit commit -m x",
+        "cd {repo} && make check 2>&1 | tail -5 && git commit -m x",
+        "cd {repo} || exit 1\ngit commit -m x",
+        "ls | tail -5 && cd {repo} && git commit -m x",
+        "cd {repo}; echo $(date); (ls); git commit -m x",
+        "cd {repo}\nif true; then\n  git commit -m x\nfi",
         "ls | head -3; cd {repo} && git commit -m $(date +%s)",
         "mkdir -p {repo}/a && cd {repo}/a && git commit -m x || echo failed",
         "cd {repo} && git commit -m x && cd - && ls | wc -l",
@@ -192,6 +197,15 @@ def test_commit_in_an_unguarded_repo_is_blocked(cd: str, repo: Path, unguarded: 
         "false && cd /other",
         "echo cd /other",
         "if false; then cd /other; fi",
+        "if [ -d /other ]; then\n  cd /other\nfi",
+        "for d in x; do\n  cd /other\ndone",
+        "true || {\n  cd /other\n}",
+        "env cd /other",
+        "(\n  cd /other\n)",
+        "cd /other && ls & true",
+        "cd /other && for i in 1; do ls; done & true",
+        "true || cd /other && true",
+        "true && cd /other || true",
         'cd "$(git rev-parse --show-toplevel)"; cd ../other',
     ],
 )
@@ -222,6 +236,9 @@ def test_unclear_directory_without_a_commit_is_allowed(repo: Path) -> None:
         "git commit -m '`parse` handles tabs' --no-verify",
         "git commit -m '`parse`' -n",
         "git commit -m '(' -n",
+        "git commit -m '}' -n",
+        "git commit -m } -n",
+        'git -C other -C "$(git rev-parse --show-toplevel)" commit -m x',
         "git commit -m ';' --no-verify",
         "git commit -m \\; --no-verify",
         "git commit -F <(echo x) --no-verify",
@@ -251,4 +268,19 @@ def test_text_after_an_unquoted_substitution_is_still_checked(cmd: str, repo: Pa
     ],
 )
 def test_harmless_unquoted_substitutions_are_allowed(cmd: str, repo: Path) -> None:
+    assert guard(cmd, repo) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "rg -n git plugins/",
+        'grep -rn "git" docs/superpowers',
+        "ls -l /usr/bin/git /opt/homebrew/bin",
+        "cp -r ~/.config/git /tmp/x",
+        "echo git $HOME",
+        "git --git-dir=$(pwd)/.git status",
+    ],
+)
+def test_the_word_git_in_other_commands_is_allowed(cmd: str, repo: Path) -> None:
     assert guard(cmd, repo) == (0, "")

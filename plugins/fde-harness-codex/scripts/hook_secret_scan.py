@@ -11,9 +11,8 @@ shell, the arguments of `eval`, and `$(git ...)` / backtick substitutions. Text 
 (commit messages, grep patterns, echo text, heredoc bodies) are never re-scanned.
 
 Accepted over-blocks: a pipe into an interpreter or `xargs` in a command that also names `git`
-and `commit`, and a commit (or a subcommand that might be an alias for one) after a directory
-change that is not a plain `cd <folder>` joined on by `&&`, `;` or a new line, or with a `-C`
-folder that only the shell can work out.
+and `commit`, and a commit (or a subcommand that might be an alias for one) after a `cd` that the
+shell may skip or undo (see `Moves`), or in a folder only the shell can work out (`cd $X`).
 """
 
 from __future__ import annotations
@@ -43,6 +42,7 @@ SHELLS = {"sh", "bash", "zsh", "dash"}
 INTERPRETERS = {*SHELLS, "ksh", "fish", "busybox", "python", "python3", "perl", "node", "xargs"}
 WRAPPERS = {"sudo", "env", "command", "exec", "nohup", "time"}
 REDIRECT_CHARS = set("<>&|")
+COMPOUND = {"if", "then", "elif", "else", "while", "until", "for", "do", "case", "function"}
 SHELL_VALUE_OPTIONS = {"-o", "+o", "-O", "+O"}
 BUILTINS = {
     "add", "am", "annotate", "apply", "archive", "bisect", "blame", "branch", "bundle",
@@ -111,41 +111,68 @@ class GitCall:
     cd_paths: tuple[str, ...]
     options: tuple[str, ...] = ()
     args: tuple[str, ...] = ()
+    direct: bool = False  # `git` is the command itself, not a word such as a search term
+
+
+OPERATORS = re.compile(r"&&|\|\||\|&|[;\n|&()`]")
 
 
 @dataclass
 class Moves:
     """Follows `cd` through one command line, and says when its effect is not certain.
 
-    Only a plain `cd <folder>` joined on by `&&`, `;` or a new line is trusted. Anything that may
-    skip it or undo it (a pipe, `||`, `&`, `( )`, `popd`, an `if`) leaves the directory unclear,
-    because a wrong guess would let a commit slip past.
+    A plain `cd <folder>` is trusted when the shell is sure to run it itself before the commit.
+    A `cd` that may be skipped or undone (in a pipe or `( )`, after `||`, in the background, in
+    an `if` or a loop) leaves the directory unclear: a wrong guess would let a commit slip past.
     """
 
     cds: tuple[str, ...]
     unclear: bool = False
-    moved: bool = False
-    risky: bool = False  # the current list has a separator other than `&&`
-    after_and: bool = False
     conditional: bool = False  # a move that runs only if the step before it succeeded
+    compound: bool = False  # past an `if`, a loop or a `{`, where a step may never run
+    depth: int = 0  # open `(`
+    in_backticks: bool = False
+    # About the current list, up to `;`, `&` or a new line:
+    after_and: bool = False
+    after_or: bool = False
+    moved: bool = False
+    # About the current step:
+    piped: bool = False
+    moving: bool = False
 
     def separator(self, tok: str) -> None:
-        kind = tok.strip("\n")
         if tok in {"{", "}"}:
-            return
-        if set(kind) <= {";"}:
-            self.unclear = self.unclear or self.conditional
-            self.risky = self.after_and = False
-        elif kind == "&&":
+            self.compound = True
+        for op in OPERATORS.findall(tok):
+            self._operator(op)
+
+    def _operator(self, op: str) -> None:
+        if op == "(":
+            self.depth += 1
+        elif op == ")":
+            self.depth = max(0, self.depth - 1)
+        elif op == "`":
+            self.in_backticks = not self.in_backticks
+        elif op in {"|", "|&"}:
+            self.unclear = self.unclear or self.moving
+        elif op in {";", "\n", "&"}:
+            self.unclear = self.unclear or self.conditional or (op == "&" and self.moved)
+            self.after_and = self.after_or = False
+            self.moved = self.moved and self.compound  # a `done &` can still undo the move
+        elif op == "&&":
             self.after_and = True
-        else:
-            self.risky = True
-            self.unclear = self.unclear or self.moved
+        else:  # ||
+            self.unclear = self.unclear or self.conditional
+            self.after_or = True
+        self.piped, self.moving = op in {"|", "|&"}, False
 
     def move(self, target: str, is_command: bool) -> None:
-        self.unclear = self.unclear or self.risky or not is_command
-        self.moved = True
+        sure = is_command and not (
+            self.compound or self.depth or self.in_backticks or self.after_or or self.piped
+        )
+        self.unclear = self.unclear or not sure
         self.conditional = self.conditional or self.after_and
+        self.moved = self.moving = True
         self.cds = (*self.cds, target)
 
     @property
@@ -172,7 +199,7 @@ class Quoted(str):
 
 
 # Stand-ins (private-use characters) for quoted punctuation while shlex splits the command.
-HIDE = {ord(ch): 0xE000 + n for n, ch in enumerate(PUNCTUATION)}
+HIDE = {ord(ch): 0xE000 + n for n, ch in enumerate(PUNCTUATION + "{}")}
 SHOW = {hidden: ch for ch, hidden in HIDE.items()}
 
 
@@ -368,9 +395,9 @@ def _join_substitutions(tokens: list[str], i: int) -> list[str]:
                 break  # a separator is glued to the closing mark, as in `$(date);`
             i = end
             continue
-        if _is_control(tokens[i]) and not _is_redirect(tokens[i]):
+        if _is_control(tokens[i]) and not _is_redirect(tokens[i]) and tokens[i] not in {"{", "}"}:
             break
-        out.append(tokens[i])
+        out.append(Quoted(tokens[i]) if tokens[i] in {"{", "}"} else tokens[i])
         i += 1
     return out
 
@@ -464,6 +491,7 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
             target = False
         elif first is None and not ASSIGNMENT.match(tok) and _base(tok) not in WRAPPERS:
             first = tok
+            where.compound = where.compound or tok in COMPOUND
             if piped and _base(tok) in INTERPRETERS:
                 out.interp_fed = True
         for body in _substitutions(tok):
@@ -488,12 +516,14 @@ def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
             out.env_git = True
         if ENV_DANGER.match(tok):
             out.env_danger = True
+        wrapped = i > 0 and _base(tokens[i - 1]) in WRAPPERS
         if base in {"cd", "pushd"}:
-            where.move(_cd_target(tokens, i), is_command=first is tok)
+            where.move(_cd_target(tokens, i), is_command=first is tok and not wrapped)
         elif base == "popd":
             where.unclear = True
         elif base == "git":
-            out.calls.append(_git_call(_join_substitutions(tokens, i), 0, where.path))
+            call = _git_call(_join_substitutions(tokens, i), 0, where.path)
+            out.calls.append(replace(call, direct=first is tok))
         i += 1
     return out
 
@@ -556,6 +586,8 @@ def _touches_hooks_or_alias(call: GitCall) -> bool:
 def _repo_dir(call: GitCall, cwd: Path) -> Path:
     d = cwd
     known, at_top = True, False
+    if REPO_TOP in call.c_paths[1:]:
+        raise Blocked(f"cannot tell which repository this uses; {RUN_ALONE}")
     for rel in (*call.cd_paths, *call.c_paths):
         if rel == REPO_TOP:
             at_top = True  # the same repo as `d`, but not the same folder
@@ -735,7 +767,9 @@ def _check(command: str, cwd: Path, runner: Runner) -> None:
             continue
         if not sub or sub in BUILTINS:
             continue
-        if re.search(r"[$`/]", sub):  # left over from an option such as `--git-dir=$(pwd)/.git`
+        # `git --git-dir=$(pwd)/.git commit`: the glued `/.git` looks like the subcommand.
+        glued = "commit" in call.args and any(o.endswith("$") for o in call.options)
+        if glued or (call.direct and sub == UNKNOWN_DIR):
             raise Blocked(UNPARSEABLE)
         if _has_config(call):
             raise Blocked("-c / --config-env on a git alias or non-builtin is not allowed.")
