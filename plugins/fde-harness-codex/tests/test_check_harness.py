@@ -31,6 +31,23 @@ def stop(hook: dict[str, object], **group: object) -> str:
     return json.dumps({"hooks": {"Stop": [{"hooks": [entry], **group}]}})
 
 
+def skill(*lines: str) -> str:
+    return "\n".join(["---", "name: s", *lines, "---", "Body", ""])
+
+
+def agent(extra: str) -> str:
+    return AGENT.format(name="a") + extra + "\n"
+
+
+def manifest(**changes: object) -> str:
+    return json.dumps({"name": "p", "version": "0.1.0", "description": "d", **changes})
+
+
+def market(**changes: object) -> str:
+    entry = {"name": "p", "source": {"source": "local", "path": "./plugins/p"}, **changes}
+    return json.dumps({"name": "m", "plugins": [entry]})
+
+
 def reported(root: Path) -> list[tuple[str, str]]:
     return [(str(p.path.relative_to(root)), p.message) for p in find_problems(root)]
 
@@ -114,12 +131,12 @@ def test_a_good_repo_and_an_empty_repo_pass(tmp_path: Path) -> None:
         (
             ".codex/hooks.json",
             stop({}, matcher=5),
-            "Stop has a matcher that is not a regular expression",
+            "Stop has a matcher that Codex cannot use",
         ),
         (
             ".codex/hooks.json",
             stop({}, matcher="("),
-            "Stop has a matcher that is not a regular expression",
+            "Stop has a matcher that Codex cannot use",
         ),
         (
             ".codex/hooks.json",
@@ -163,12 +180,12 @@ def test_a_good_repo_and_an_empty_repo_pass(tmp_path: Path) -> None:
         ("plugins/p/.codex-plugin/plugin.json", '{"name": "p"}', "needs a non-empty version"),
         (
             ".agents/plugins/marketplace.json",
-            '{"name": "m", "plugins": [{"name": "p", "source": {"path": "./gone"}}]}',
+            '{"name": "m", "plugins": [{"name": "p", "source": "./gone"}]}',
             "lists 'p' at ./gone, which has no plugin.json",
         ),
         (
             ".agents/plugins/marketplace.json",
-            '{"name": "m", "plugins": [{"name": "q", "source": {"path": "./plugins/p"}}]}',
+            '{"name": "m", "plugins": [{"name": "q", "source": "./plugins/p"}]}',
             "lists 'q', but that plugin is named 'p'",
         ),
     ],
@@ -200,3 +217,116 @@ def test_this_repo_is_well_formed() -> None:
     assert find_problems(REPO) == []
     names = {p.stem for p in (REPO / ".codex" / "agents").glob("*.toml")}
     assert names == {"explorer", "implementer", "reviewer", "security-reviewer"}
+
+
+HOOKS, AGENT_FILE = ".codex/hooks.json", ".codex/agents/a.toml"
+SKILL_FILE, MARKET = ".agents/skills/s/SKILL.md", ".agents/plugins/marketplace.json"
+MANIFEST = "plugins/p/.codex-plugin/plugin.json"
+VALID_HOOK = '{"type": "command", "command": "x"}'
+
+
+@pytest.mark.parametrize(
+    ("rel", "text", "message"),
+    [
+        (HOOKS, stop({"statusMessage": 5}), "Stop hook statusMessage is not text"),
+        (HOOKS, stop({"async": "yes"}), "Stop hook async is not true or false"),
+        (HOOKS, stop({"nmae": "x"}), "Stop hook has an unknown key 'nmae'"),
+        (HOOKS, stop({}, extra=1), "Stop group has an unknown key 'extra'"),
+        (HOOKS, stop({"timeout": 10**30}), "Stop has a hook whose timeout is not"),
+        (HOOKS, json.dumps({"hooks": {}, "$schema": "x"}), "has an unknown key '$schema'"),
+        (HOOKS, json.dumps({"hooks": {}, "description": 5}), "description is not text"),
+        (
+            HOOKS,
+            stop({}).replace('"command": "x"', '"command": "a", "command": "b"'),
+            "repeats the key 'command'",
+        ),
+        (
+            HOOKS,
+            f'{{"hooks": {{"Stop": [{{"hooks": [{VALID_HOOK}]}}], "Stop": []}}}}',
+            "repeats the key 'Stop'",
+        ),
+        (HOOKS, stop({}, matcher="^(?!Bash)"), "Stop has a matcher that Codex cannot use"),
+        (HOOKS, stop({}, matcher="(?<=x)y"), "Stop has a matcher that Codex cannot use"),
+        (HOOKS, stop({}, matcher=r"(x)\1"), "Stop has a matcher that Codex cannot use"),
+        (HOOKS, stop({"command": "python3 'x"}), "Stop has a command with an open quote"),
+        (
+            HOOKS,
+            stop({"command": 'python3 "$(git rev-parse --show-toplevel)"/gone.py'}),
+            "starts a missing script gone.py",
+        ),
+        (
+            HOOKS,
+            stop({"command": 'python3 "$(PATH=/bin; git rev-parse --show-toplevel)/gone.py"'}),
+            "starts a missing script gone.py",
+        ),
+        (
+            "plugins/p/hooks/hooks.json",
+            stop({"command": 'python3 "$PLUGIN_ROOT/gone.py"'}),
+            "starts a missing script gone.py",
+        ),
+        (
+            "plugins/p/hooks/hooks.json",
+            stop({"command": "sh -c 'python3 \"${PLUGIN_ROOT}/gone.py\" --x'"}),
+            "starts a missing script gone.py",
+        ),
+        (AGENT_FILE, agent("foo = 1"), "has an unknown key 'foo'"),
+        (AGENT_FILE, agent("model = 5"), "model is not text"),
+        (AGENT_FILE, agent('nickname_candidates = "x"'), "nickname_candidates is not a list"),
+        (AGENT_FILE, agent("nickname_candidates = [5]"), "nickname_candidates is not a list"),
+        (SKILL_FILE, skill("name: s", "description: d"), "line 3 repeats the key 'name'"),
+        (SKILL_FILE, skill('description: "a \\ud83d b"'), "line 3 is not a simple"),
+        (SKILL_FILE, skill("description: a\x07b"), "line 3 is not a simple"),
+        (SKILL_FILE, skill("description: a\u2028b"), "line 3 is not a simple"),
+        (SKILL_FILE, skill("description: 5e3"), "line 3 is not a simple"),
+        (MANIFEST, '{"name": "p", "name": "p"}', "repeats the key 'name'"),
+        (MANIFEST, manifest(interface=5), "interface is not an object"),
+        (MANIFEST, manifest(author=5), "author is not"),
+        (MANIFEST, manifest(keywords="x"), "keywords is not a list"),
+        (MANIFEST, manifest(skills=5), "skills is not a path that starts with ./"),
+        (MANIFEST, manifest(hooks="hooks/hooks.json"), "hooks is not a path that starts with ./"),
+        (MANIFEST, manifest(skills="./gone/"), "skills names a missing path ./gone/"),
+        (MARKET, market(source={"source": "local", "path": "plugins/p"}), "must start with ./"),
+        (MARKET, market(source="plugins/p"), "must start with ./"),
+        (MARKET, market(source={"path": "./plugins/p"}), "is not a local plugin"),
+        (MARKET, market(source={"source": "git", "path": "./plugins/p"}), "is not a local plugin"),
+        (MARKET, market(policy={"installation": "MAYBE"}), "has an unknown policy installation"),
+        (MARKET, market(policy={"authentication": 5}), "has an unknown policy authentication"),
+        (MARKET, market(policy=5), "policy is not an object"),
+        (MARKET, market(source="./../p"), "leaves the repo"),
+    ],
+)
+def test_files_codex_would_drop_are_reported(
+    tmp_path: Path, rel: str, text: str, message: str
+) -> None:
+    good_repo(tmp_path)
+    write(tmp_path, rel, text)
+    found = reported(tmp_path)
+    assert {path for path, _ in found} == {rel} and message in found[0][1], found
+
+
+def test_text_that_is_not_utf8_is_reported(tmp_path: Path) -> None:
+    good_repo(tmp_path)
+    for rel in (HOOKS, AGENT_FILE, SKILL_FILE, MANIFEST):
+        (tmp_path / rel).write_bytes(b"---\nname: s\ndescription: \xff\n---\n")
+        assert [path for path, _ in reported(tmp_path)] == [rel]
+        good_repo(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("rel", "text"),
+    [
+        (HOOKS, stop({}, matcher="*")),
+        (HOOKS, stop({}, matcher=None)),
+        (HOOKS, stop({}, matcher=r"^\p{L}+$")),
+        (HOOKS, stop({"timeout": None, "statusMessage": "Working", "async": False})),
+        (HOOKS, json.dumps({"description": "d", "hooks": {}})),
+        (AGENT_FILE, agent('model = "m"\nnickname_candidates = ["n"]')),
+        (MARKET, market(source="./plugins/p")),
+        (MARKET, market(policy={"installation": "AVAILABLE", "authentication": "ON_INSTALL"})),
+        (MANIFEST, manifest(skills="./skills/", author={"name": "x"}, interface={"category": "c"})),
+    ],
+)
+def test_valid_files_are_accepted(tmp_path: Path, rel: str, text: str) -> None:
+    good_repo(tmp_path)
+    write(tmp_path, rel, text)
+    assert reported(tmp_path) == []

@@ -14,6 +14,6 @@ Follow the steps in order. Do not start one before the previous one is done.
 5. **Gate.** Run `make check`. Fix causes; never weaken a check.
 6. **Learnings.** Add what surprised you to the feature's `AGENTS.md`.
 7. **Pull request.** One pull request does one thing. Link the spec and say what is not covered.
-8. **Review.** The author never reviews alone. Take the reviewers' instructions from the base branch, so the change cannot rewrite them: `uv run python plugins/fde-harness-codex/scripts/agent_prompt.py reviewer --ref origin/main`, and the same for `security-reviewer`. Give each output, with only the branch and base names, to an agent with fresh context. Fix every high and medium finding, then review the new commit again.
+8. **Review.** The author never reviews alone. Take the reviewers' instructions from the base branch, along with the script that prints them, so the change cannot rewrite either: `git show origin/main:plugins/fde-harness-codex/scripts/agent_prompt.py | uv run --no-config --no-project --isolated --python 3.12 python -I - reviewer --ref origin/main`, and the same for `security-reviewer`. Give each output, with only the branch and base names, to an agent with fresh context. Fix every high and medium finding, then review the new commit again.
 
 Stop and ask the owner when the spec conflicts with `specs/000-standing-rules.md`, or when a reviewer answers `unsure`.
