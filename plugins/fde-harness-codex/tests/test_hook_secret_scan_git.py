@@ -500,3 +500,26 @@ def test_shell_text_that_cannot_be_followed_is_blocked(cmd: str, repo: Path) -> 
 )
 def test_followable_shell_text_is_allowed(cmd: str, repo: Path) -> None:
     assert guard(cmd, repo) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "echo $$'a' ; git commit -n -m x",
+        "echo \"$$(git status)\" && echo $$'\\' ; git commit -n -m '#'",
+        "git comm{it,} -m x",
+        "git comm?t -m x",
+        'echo `echo "\\`git commit -n -m x\\`"`',
+        "a[ 1 << 2 ]=3\ngit commit -n -m x\n2",
+        "g''it commit -n 'x",
+    ],
+)
+def test_remaining_shell_tricks_are_blocked(cmd: str, repo: Path) -> None:
+    assert guard(cmd, repo)[0] == 2
+
+
+def test_an_alias_that_cannot_be_followed_is_blocked(repo: Path) -> None:
+    subprocess.run(
+        ["git", "-C", str(repo), "config", "alias.odd", "!sh -c 'commit"], check=True, timeout=10
+    )
+    assert guard("git odd", repo)[0] == 2

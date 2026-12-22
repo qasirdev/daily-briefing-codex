@@ -12,7 +12,6 @@ from dataclasses import dataclass
 UNSURE = "cannot follow this shell text"
 CASE = re.compile(r"case\s[^\n]*?\sin\s")
 SPECIAL = re.compile(r"\$[$!?#*@0-9-]")  # `$$'x'` is `$$` and then a plain `'x'`
-SUBSCRIPT = re.compile(r"\w\[[^\s\]]*$")
 WORD_END = " \t\n;&|()<>"
 ANSI = re.compile(
     r"\\(?:x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|([0-7]{1,3})|(.))", re.DOTALL
@@ -89,9 +88,9 @@ class Reader:
                 out.append(self.take(2))
                 if self.backticks and out[-1][1:] in {"$", "`", "\\"}:
                     raise ValueError(UNSURE)  # a backtick inside backticks
-            elif SPECIAL.match(self.text, self.i):
+            elif self.special():
                 out.append(self.take(2))
-            elif self.at("$[") or (self.at("<<") and SUBSCRIPT.search(self.text[: self.i])):
+            elif self.at("$[") or (self.at("<<") and self._in_subscript()):
                 raise ValueError(UNSURE)  # arithmetic, where `<<` starts no heredoc
             elif (quoted := self.quoted() or self.substitution(in_code=True)) is not None:
                 out.append(quoted)
@@ -140,6 +139,16 @@ class Reader:
             return f"$({self.code(')', math)})"
         return None
 
+    def special(self) -> bool:
+        """Is this `$$`, `$?` or the like? Its second character opens nothing."""
+        return SPECIAL.match(self.text, self.i) is not None
+
+    def _in_subscript(self) -> bool:
+        """Is a `name[` still open on this line?"""
+        line = self.text[self.text.rfind("\n", 0, self.i) + 1 : self.i]
+        opened = re.search(r"\w\[", line)
+        return opened is not None and line.count("[") > line.count("]")
+
     def _single(self) -> str:
         end = self.text.find("'", self.i + 1)
         if end < 0:
@@ -168,8 +177,10 @@ class Reader:
                 return "".join(out)
             if self.at("\\\n"):
                 self.take(2)
-            elif self.at("\\") or SPECIAL.match(self.text, self.i):
+            elif self.at("\\") or self.special():
                 out.append(self.take(2))
+                if self.backticks and out[-1] in {"\\$", "\\`", "\\\\"}:
+                    raise ValueError(UNSURE)
             elif self.heredocs and self.at("\n"):
                 raise ValueError(UNSURE)
             else:
@@ -272,5 +283,5 @@ def substitution_bodies(text: str) -> list[str]:
             piece = reader.substitution() or ""
             bodies.append(re.sub(r'\\([$`\\"])', r"\1", piece[1:-1]) if ticks else piece[2:-1])
         else:
-            reader.take()
+            reader.take(2 if reader.special() else 1)
     return bodies

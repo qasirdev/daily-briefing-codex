@@ -10,6 +10,9 @@ Only tokens that are plausibly executed as code are re-scanned: the argument aft
 shell, the arguments of `eval`, and `$(git ...)` / backtick substitutions. Text arguments
 (commit messages, grep patterns, echo text, heredoc bodies) are never re-scanned.
 
+This catches the ways a commit is ordinarily written, not a command built to deceive it. The git
+pre-commit hook and the gitleaks job in CI do the scanning, and CI cannot be skipped locally.
+
 Accepted over-blocks: a pipe into an interpreter or `xargs` in a command that also names `git`
 and `commit`, and a commit (or a subcommand that might be an alias for one) after a `cd` that the
 shell may skip or undo (see `Moves`), or in a folder only the shell can work out (`cd $X`).
@@ -95,6 +98,7 @@ ENV_DANGER = re.compile(
     r"^(GIT_CONFIG[A-Z_]*|GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|EXEC_PATH))="
 )
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+PLAIN_WORD = re.compile(r"^[\w./-]+$")  # nothing the shell would change, such as `$x` or `comm?t`
 FORWARDS_ARGS = re.compile(r"\$(?:[@*1-9]|\{[@*1-9]\})")
 SECTION_OPS = {"--rename-section", "--remove-section", "rename-section", "remove-section"}
 PROTECTED_SECTIONS = {"alias", "include", "includeif", "core"}
@@ -239,8 +243,10 @@ def _hide_quoted(code: str) -> str:
             hidden = escaped[1:].translate(TEXT)
             out.append(escaped if hidden == escaped[1:] else hidden)
             continue
-        text = reader.quoted()
+        text = None if reader.special() else reader.quoted()
         if text is None:
+            if reader.special():
+                out.append(reader.take())
             out.append(reader.take())
         elif text[0] == "'":
             out.append(f"'{text[1:-1].translate(TEXT)}'")
@@ -253,8 +259,10 @@ def _hide_double(text: str) -> str:
     reader = Reader(text)
     out: list[str] = []
     while reader.more():
-        code = reader.substitution()
-        if code is not None:
+        code = None if reader.special() else reader.substitution()
+        if reader.special():
+            out.append(reader.take(2))
+        elif code is not None:
             out.append(code.translate(HIDE))
         elif reader.at("\\") and reader.text[reader.i + 1 : reader.i + 2] in set('$`"\\'):
             out.append(reader.take(2)[1:].translate(TEXT))
@@ -287,6 +295,10 @@ def _strip_subst(tok: str) -> str:
 
 def _base(tok: str) -> str:
     return os.path.basename(_strip_subst(tok))
+
+
+def _names_git(command: str) -> bool:
+    return FALLBACK_GIT.search(re.sub(r"\\\n|['\"\\]", "", command)) is not None
 
 
 def _fallback(command: str) -> bool:
@@ -435,14 +447,14 @@ def _nested(out: Parsed, code: str, cds: tuple[str, ...], depth: int) -> None:
     try:
         out.merge(_parse(code, cds, depth + 1))
     except ValueError:
-        if FALLBACK_GIT.search(code):
+        if _names_git(code):
             raise
 
 
 def _parse(command: str, cds: tuple[str, ...] = (), depth: int = 0) -> Parsed:
     """Raises ValueError when the command (or nested commit-looking code) cannot be parsed."""
     if depth > MAX_DEPTH:
-        if _fallback(command):
+        if _names_git(command):
             raise ValueError("nested too deeply")
         return Parsed()
     tokens = _tokens(command)
@@ -622,9 +634,7 @@ def _expand_alias(call: GitCall, exp: str) -> Parsed:
         try:
             inner = _parse(body, (*call.cd_paths, *call.c_paths))
         except ValueError as exc:
-            if _fallback(body):
-                raise Blocked(UNPARSEABLE) from exc
-            return Parsed()
+            raise Blocked(UNPARSEABLE) from exc
         if inner.interp_fed and _fallback(body):
             raise Blocked(INTERP_FED)
         if FORWARDS_ARGS.search(exp):
@@ -729,7 +739,7 @@ def _check(command: str, cwd: Path, runner: Runner) -> None:
     try:
         parsed = _parse(command)
     except ValueError as exc:
-        if FALLBACK_GIT.search(command):
+        if _names_git(command):
             raise Blocked(UNPARSEABLE) from exc
         return
     if parsed.interp_fed and _fallback(command):
@@ -760,7 +770,7 @@ def _check(command: str, cwd: Path, runner: Runner) -> None:
             continue
         # `git --git-dir=$(pwd)/.git commit`: the glued `/.git` looks like the subcommand.
         glued = "commit" in call.args and any(o.endswith("$") for o in call.options)
-        if glued or (call.direct and re.search(r"[$`]", sub)):
+        if glued or (call.direct and not PLAIN_WORD.match(sub)):
             raise Blocked(UNPARSEABLE)
         if _has_config(call):
             raise Blocked("-c / --config-env on a git alias or non-builtin is not allowed.")
