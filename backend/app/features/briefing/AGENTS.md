@@ -2,7 +2,7 @@
 
 ## Purpose
 Turns today's tasks and events into one saved, cited briefing with focus blocks.
-Spec: `specs/005-planner-run.md`.
+Specs: `specs/005-planner-run.md`, `specs/008-reviewers.md` (its rules live in `../review/`).
 
 ## Owns
 - `graph.py`: the LangGraph graph, `GraphDeps`, `BriefingState`. Code chooses every edge.
@@ -26,4 +26,7 @@ Spec: `specs/005-planner-run.md`.
 `uv run pytest backend/app/features/briefing` (`db` tests need `TEST_DATABASE_URL`)
 
 ## Learnings
+- `verify` and `critique` run side by side, so their step records come in either order.
+- A state key cannot share a node's name: the `verify` node writes `verifier`.
+- `validate` clears the last round's verdicts, so an old approval never covers a new draft.
 - LangGraph saves checkpoints in the background by default. `durability="sync"` is what makes a killed run repeat nothing.

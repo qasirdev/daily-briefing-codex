@@ -3,13 +3,19 @@
 import json
 import re
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
-from backend.app.features.briefing.schema import Briefing, BriefingInputs, EventInput, FocusBlock
+from backend.app.features.briefing.schema import (
+    Briefing,
+    BriefingInputs,
+    EventInput,
+    FocusBlock,
+    TaskInput,
+)
 
 MIN_BLOCK = timedelta(minutes=15)
 _FENCE_RE = re.compile(r"^```(?:json)?[ \t]*\n?(.*?)\n?[ \t]*```$", re.DOTALL)
@@ -24,6 +30,15 @@ _TIME_RE = re.compile(
 )
 _NAMED_TIMES = {"noon": "12:00", "midday": "12:00", "midnight": "00:00"}
 _NAMED_TIME_RE = re.compile(rf"\b(?:{'|'.join(_NAMED_TIMES)})\b", re.IGNORECASE)
+# Links, email addresses and phone numbers: things a person might act on.
+_LINK_RE = re.compile(
+    r"https?://[^\s<>\"]+|[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+"
+    r"|\b(?:[\w-]{1,63}\.)+[^\W\d_]{2,24}\b(?:/[^\s<>\"]*)?",
+    re.IGNORECASE,
+)
+_LINK_START_RE = re.compile(r"^(?:https?://)?(?:www\.)?")
+_PHONE_RE = re.compile(r"\d(?:[ ()./\-]{0,3}\d){7,18}|\b\d{3}[ .\-]\d{4}\b")
+_DATE_RE = re.compile(r"\b(?:\d{4}([/.-])\d{1,2}\1\d{1,2}|\d{1,2}([/.-])\d{1,2}\2\d{4})(?!\d)")
 # Our own field names. Any other part of an error's location came from the reply.
 _FIELDS = frozenset(
     "date items text label sources priority kind id blocks start end task_id".split()
@@ -84,6 +99,10 @@ def _item_problems(b: Briefing, inputs: BriefingInputs, tz: ZoneInfo) -> Iterato
         if key in seen:
             yield f"duplicate_item:{pos}"
         seen.add(key)
+        cited = [_event_text(events[s.id]) for s in item.sources if s.id in events]
+        cited += [_task_text(tasks[s.id]) for s in item.sources if s.id in tasks]
+        if _invented_contact(item.text, cited):
+            yield f"contact_not_in_source:{pos}"
         if item.label == "observed":
             known: set[str] = set()
             for source in item.sources:
@@ -106,6 +125,35 @@ def _times(text: str) -> set[str]:
     return found
 
 
+def _digits(text: str) -> str:
+    return "".join(char for char in text if char.isdigit())
+
+
+def _links(text: str) -> set[str]:
+    """Web and email addresses, without what may be left out: `https://`, `www.`, a last `/`."""
+    found = (link.casefold().rstrip(".,;:!?)]'") for link in _LINK_RE.findall(text))
+    return {_LINK_START_RE.sub("", link).rstrip("/") for link in found}
+
+
+def _invented_contact(text: str, sources: Collection[str]) -> bool:
+    """Whether the text gives a link, address or phone number that no source has."""
+    links = {link for source in sources for link in _links(source)}
+    sites = {re.split(r"[/?#]", link)[0] for link in links}
+    if not _links(text) <= links | sites:
+        return True
+    plain = _DATE_RE.sub(",", _TIME_RE.sub(",", _LINK_RE.sub(",", text)))
+    phones = [_digits(found) for found in _PHONE_RE.findall(plain)]
+    return any(not any(phone in _digits(source) for source in sources) for phone in phones)
+
+
+def _task_text(task: TaskInput) -> str:
+    return f"{task.title}\n{task.notes}"
+
+
+def _event_text(event: EventInput) -> str:
+    return f"{event.title}\n{event.location}\n{event.description}"
+
+
 def _event_times(event: EventInput, tz: ZoneInfo) -> set[str]:
     """Clock times an item may state about the event: its own, and any in its text."""
     known = _times(f"{event.title} {event.location} {event.description}")
@@ -115,11 +163,13 @@ def _event_times(event: EventInput, tz: ZoneInfo) -> set[str]:
 
 
 def _block_problems(b: Briefing, inputs: BriefingInputs, tz: ZoneInfo) -> Iterator[str]:
-    tasks = {t.id for t in inputs.tasks}
+    tasks = {t.id: _task_text(t) for t in inputs.tasks}
     busy = [(_aware(e.start), _aware(e.end)) for e in inputs.events if not e.all_day]
     for pos, block in enumerate(b.blocks):
         if block.task_id not in tasks:
             yield f"block_unknown_task:{pos}"
+        if _invented_contact(block.text, [tasks.get(block.task_id, "")]):
+            yield f"block_contact_not_in_source:{pos}"
         span = block_span(block, inputs.date, tz)
         if span is None:
             yield f"block_bad_time:{pos}"

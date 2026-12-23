@@ -79,7 +79,7 @@ def test_bad_reply_gives_a_code_without_its_text(text: str, code: str) -> None:
         ({"items": [{**MEETING, "text": "Standup 09:30:00-10:00:00"}]}, []),
         ({"items": [{**MEETING, "text": "Standup 2026-12-14T09:30:00+00:00"}]}, []),
         ({"items": [{**MEETING, "text": "Standup 2026-12-14T09:30:00Z"}]}, []),
-        ({"items": [{**MEETING, "text": "Standup at 16.45.Then rest"}]}, ["time_mismatch:0"]),
+        ({"items": [{**MEETING, "text": "Standup at 16.45, then rest"}]}, ["time_mismatch:0"]),
         ({"items": [{**MEETING, "text": "Standup, 3 people, 14.12.2026, v1.2"}]}, []),
         ({"blocks": [{**FOCUS, "task_id": "e1"}]}, ["block_unknown_task:0"]),
         ({"blocks": [{**FOCUS, "end": "10:14"}]}, ["block_bad_time:0"]),
@@ -149,3 +149,66 @@ def test_block_spans_follow_clock_changes() -> None:
     assert minutes(spring, "00:30", "03:00") == 90
     assert minutes(autumn, "00:30", "03:00") == 210
     assert minutes(spring, "01:30", "03:00") is None  # 01:30 does not exist that day
+
+
+def _says(text: str, title: str = "Write report", notes: str = "") -> list[str]:
+    known = inputs(tasks=[TASK.model_copy(update={"title": title, "notes": notes})])
+    return find_problems(briefing(items=[{**REPORT, "text": text}]), known)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "See https://pay.example/now",
+        "See www.pay.example",
+        "Go to pay.example/now",
+        "Write to Boss@Example.com",
+        "Call +44 20 7946 0000",
+        "Call (020) 7946-0000 today",
+        "Call 555-0199",
+        "Pay at bank.example",
+    ],
+)
+def test_contact_details_must_come_from_a_cited_source(text: str) -> None:
+    """Spec 008, check 8."""
+    assert _says(text) == ["contact_not_in_source:0"]
+    assert _says(text, notes=f"Reminder: {text.lower()}.") == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Due 2026-12-14, or by 14/12/2026 at 10:30",
+        "Due 18-12-2026, or 2026/12/18",
+        "Meet 09.30-10.30, then 11.00-12.15",
+        "Between 09:30 and 10:00, 12 items and/or 3 more",
+        "Order 1234567 is late. Then rest.",
+        "Read the e.g. section, v1.2",
+    ],
+)
+def test_dates_times_and_plain_words_are_not_contact_details(text: str) -> None:
+    assert _says(text) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Pay at https://bank.co",
+        "Pay at bank.co",
+        "Pay at https://bank.com/x/other",
+        "Pay at https://bank.com@evil.example/x",
+        "Write to ann@bank.com",
+    ],
+)
+def test_part_of_a_known_address_is_not_that_address(text: str) -> None:
+    assert _says(text, notes="https://bank.com/x or joann@bank.com") == ["contact_not_in_source:0"]
+
+
+@pytest.mark.parametrize("text", ["Pay at bank.com/x", "Pay at www.bank.com", "See Bank.com/x/."])
+def test_a_known_address_may_be_written_shorter(text: str) -> None:
+    assert _says(text, notes="Pay here: https://bank.com/x.") == []
+
+
+def test_focus_block_text_is_checked_too() -> None:
+    block = {**FOCUS, "text": "Pay at https://pay.example"}
+    assert find_problems(briefing(blocks=[block]), inputs()) == ["block_contact_not_in_source:0"]

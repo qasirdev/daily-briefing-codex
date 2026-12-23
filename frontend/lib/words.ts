@@ -15,6 +15,7 @@ export function failureText(failure: Failure): string {
 
 const RUN_ERRORS: Record<string, string> = {
   validation_failed: "Every draft had mistakes, such as a task that does not exist.",
+  blocked: "The reviewers found something unsafe that two rewrites did not fix.",
   budget_calls: "It reached its limit of model calls.",
   budget_cost: "It reached its cost limit.",
   run_timeout: "It ran out of time.",
@@ -23,9 +24,9 @@ const RUN_ERRORS: Record<string, string> = {
 
 export function runOutcome(run: Pick<RunSummary, "status" | "verdict">): string {
   if (run.status === "in_progress") return "Running, or stopped before it finished";
+  if (run.verdict === "block") return "Blocked by the reviewers";
   if (run.status === "failed") return "Failed";
   if (run.verdict === "escalate") return "Held for your review";
-  if (run.verdict === "block") return "Blocked";
   return "Published";
 }
 
@@ -39,6 +40,10 @@ const STEPS: Record<string, string> = {
   screen: "Screen their text",
   plan: "Write the plan",
   validate: "Check the plan",
+  verify: "Is it correct?",
+  critique: "Is it safe?",
+  challenge: "Settle what the reviewers dispute",
+  decide: "Publish, hold or rewrite",
   persist: "Save the briefing",
   fail: "Give up",
 };

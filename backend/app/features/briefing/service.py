@@ -18,12 +18,16 @@ from backend.app.features.briefing.graph import BriefingState, GraphDeps, build_
 from backend.app.features.briefing.prompt import PROMPT_VERSION
 from backend.app.features.calendar.source import CalendarAuthError
 from backend.app.features.db.session import libpq_url, with_connect_timeout
+from backend.app.features.review.verdicts import REVIEW_PROMPTS
 from backend.app.features.runs.limits import TERMINAL_ERROR_CODES, BudgetExceededError
 from backend.app.features.runs.tracing import RUN_DEADLINE, app_span, set_attrs
 
+PROMPT_VERSIONS = ", ".join([PROMPT_VERSION, *REVIEW_PROMPTS.values()])
 CHECKPOINT_RETENTION_DAYS = 14  # checkpoints hold task and event text
 
 NOTHING_SAVED = "nothing_to_resume"  # it died before its first checkpoint
+
+Verdict = Literal["allow", "escalate", "block"]
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +38,7 @@ class RunResult:
     status: Literal["succeeded", "failed"]
     items: int = 0
     blocks: int = 0
+    verdict: Verdict | None = None
     error_code: str | None = None
     problems: list[str] = field(default_factory=list)
     degraded: list[str] = field(default_factory=list)
@@ -64,7 +69,7 @@ async def start_run(
     cutoff = min(day, datetime.now(UTC).date()) - timedelta(days=CHECKPOINT_RETENTION_DAYS)
     for old in await deps.runs.run_ids_before(cutoff):
         await checkpointer.adelete_thread(str(old))
-    run_id = await deps.runs.create_run(day, PROMPT_VERSION)
+    run_id = await deps.runs.create_run(day, PROMPT_VERSIONS)
     first: BriefingState = {
         "run_id": str(run_id),
         "run_date": day.isoformat(),
@@ -95,9 +100,10 @@ async def resume_run(
     if known.status == "in_progress":
         # Its process died during this step, which may have had effects.
         now = datetime.now(UTC)
-        await deps.runs.record_step(
-            run_id, saved.next[0], "unknown", now, now, {"reason": "interrupted"}
-        )
+        for step in saved.next:  # two when both reviewers were working
+            await deps.runs.record_step(
+                run_id, step, "unknown", now, now, {"reason": "interrupted"}
+            )
     else:
         await deps.runs.reopen_run(run_id)
     return await _invoke(deps, checkpointer, run_id, None)
@@ -132,15 +138,17 @@ async def _invoke(
 
 
 async def _finish(deps: GraphDeps, run_id: uuid.UUID, final: BriefingState) -> RunResult:
-    degraded = list(final["degraded"])
+    degraded, problems = list(final["degraded"]), list(final["problems"])
     if final["outcome"] == "saved":
-        await deps.runs.finish_run(run_id, "succeeded", None, None)
+        verdict: Verdict = "allow" if final["verdict"] == "allow" else "escalate"
+        await deps.runs.finish_run(run_id, "succeeded", verdict, None)
         draft = final["draft"] or {}
         items, blocks = len(draft["items"]), len(draft["blocks"])
-        return RunResult(run_id, "succeeded", items, blocks, degraded=degraded)
+        return RunResult(run_id, "succeeded", items, blocks, verdict, None, problems, degraded)
     code = final["error_code"]
-    await deps.runs.finish_run(run_id, "failed", None, code)
-    return RunResult(run_id, "failed", 0, 0, code, list(final["problems"]), degraded)
+    blocked: Verdict | None = "block" if code == "blocked" else None
+    await deps.runs.finish_run(run_id, "failed", blocked, code)
+    return RunResult(run_id, "failed", 0, 0, blocked, code, problems, degraded)
 
 
 async def _record_failure(deps: GraphDeps, run_id: uuid.UUID, code: str) -> None:
