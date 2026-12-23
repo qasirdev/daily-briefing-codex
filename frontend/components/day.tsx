@@ -10,6 +10,7 @@ import { BriefingItems } from "./briefing-items";
 import { DayStrip } from "./day-strip";
 import { Held } from "./held";
 import { Failed, Loading, Notice } from "./notice";
+import { Proposals } from "./proposals";
 
 const MINUTE = 60_000;
 
@@ -68,11 +69,13 @@ function NoBriefing({ view, isToday }: { view: DayView; isToday: boolean }) {
 type WrittenProps = {
   view: DayView;
   now: Date;
+  isToday: boolean;
   problem: string;
+  onChanged: () => void;
   onDecided: (problem: string) => void;
 };
 
-function Written({ view, now, problem, onDecided }: WrittenProps) {
+function Written({ view, now, isToday, problem, onChanged, onDecided }: WrittenProps) {
   const briefing = view.briefing;
   if (!briefing) return null;
   return (
@@ -91,6 +94,13 @@ function Written({ view, now, problem, onDecided }: WrittenProps) {
         <section aria-labelledby="items-heading">
           <h2 id="items-heading">What matters</h2>
           <BriefingItems briefing={briefing} tz={view.tz} />
+          <Proposals
+            briefing={briefing}
+            tz={view.tz}
+            now={now}
+            isToday={isToday}
+            onChanged={onChanged}
+          />
           <p className="text-slate mt-8 text-base">
             Written at {clock(briefing.created_at, view.tz)}.{" "}
             <Link href={`/runs/?id=${briefing.run_id}`}>See how</Link>
@@ -126,7 +136,9 @@ export function Day({ day }: { day: string | null }) {
         <Written
           view={view}
           now={now}
+          isToday={view.day === today}
           problem={problem}
+          onChanged={reload}
           onDecided={(found) => {
             setProblem(found);
             reload();

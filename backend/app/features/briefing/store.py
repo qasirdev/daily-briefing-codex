@@ -80,6 +80,7 @@ class ProposalView:
     reason: str
     sources: list[SourceView]
     status: str
+    decided_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -137,6 +138,7 @@ def _proposal(row: ProposalRow, cited: dict[str, dict[str, str]]) -> ProposalVie
         reason=row.reason,
         sources=[_source(key, cited) for key in row.sources],
         status=row.status,
+        decided_at=row.decided_at,
     )
 
 

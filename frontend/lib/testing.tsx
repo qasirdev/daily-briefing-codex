@@ -30,6 +30,19 @@ export const run = {
   finished_at: "2026-07-14T08:00:12.500Z",
 };
 
+export const proposal = {
+  id: "00000000-0000-4000-8000-000000000004",
+  kind: "create_task",
+  task: null as typeof report | null,
+  text: "Share the report" as string | null,
+  due_date: "2026-07-15" as string | null,
+  priority: 1 as number | null,
+  reason: "The report needs readers",
+  sources: [report],
+  status: "proposed",
+  decided_at: null as string | null,
+};
+
 export const briefing = {
   run_id: RUN,
   created_at: "2026-07-14T08:00:12Z",
@@ -61,6 +74,7 @@ export const briefing = {
       text: "Draft the summary",
     },
   ],
+  proposals: [] as (typeof proposal)[],
 };
 
 export const day = { day: DAY, tz: TZ, next_run: "2026-07-15T08:00:00Z", briefing, run };

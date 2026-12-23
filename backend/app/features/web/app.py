@@ -15,6 +15,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from backend.app.features.approvals.routes import router as approvals_router
 from backend.app.features.briefing.routes import router as briefing_router
 from backend.app.features.config.settings import Settings
 from backend.app.features.db.session import DB_CONNECTION_ERRORS
@@ -135,7 +136,13 @@ def create_app(
         app.add_exception_handler(error, _database_down)
 
     app.include_router(auth.router)
-    for router in (briefing_router, preferences_router, runs_router, tasks_router):
+    for router in (
+        approvals_router,
+        briefing_router,
+        preferences_router,
+        runs_router,
+        tasks_router,
+    ):
         app.include_router(router, dependencies=auth.signed_in)
     mount_dashboard(app, dashboard)
     return app
