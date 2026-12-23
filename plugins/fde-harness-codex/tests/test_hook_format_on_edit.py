@@ -18,7 +18,8 @@ Result = tuple[int, str]
 
 @pytest.fixture(autouse=True)
 def fake_tools(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(hook_format_on_edit, "resolve_tool", lambda name, cwd: f"/fake/{name}")
+    monkeypatch.setattr(hook_format_on_edit, "resolve_tool", lambda name, cwd, **_: f"/fake/{name}")
+    monkeypatch.setenv("FDE_HARNESS_RUN_REPO_CODE", "1")
 
 
 class Recorder:
@@ -66,7 +67,7 @@ def test_commands_group_files_by_tool(tmp_path: Path) -> None:
 
 
 def test_missing_tools_skip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(hook_format_on_edit, "resolve_tool", lambda name, cwd: None)
+    monkeypatch.setattr(hook_format_on_edit, "resolve_tool", lambda name, cwd, **_: None)
     assert commands_for([tmp_path / "a.py", tmp_path / "b.ts"], tmp_path) == []
 
 
@@ -138,7 +139,7 @@ def test_tools_come_from_the_repo_root_when_started_in_a_subfolder(
 ) -> None:
     seen: set[Path] = set()
 
-    def spy(name: str, cwd: Path) -> str:
+    def spy(name: str, cwd: Path, **_: bool) -> str:
         seen.add(cwd)
         return f"/fake/{name}"
 
@@ -172,7 +173,7 @@ def test_real_ruff_formats_and_reports_only_the_unfixable_file(
 ) -> None:
     ruff = shutil.which("ruff")
     assert ruff, "ruff is a dev dependency; run the tests through uv"
-    monkeypatch.setattr(hook_format_on_edit, "resolve_tool", lambda name, cwd: ruff)
+    monkeypatch.setattr(hook_format_on_edit, "resolve_tool", lambda name, cwd, **_: ruff)
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, timeout=10)
     (tmp_path / "clean.py").write_text("x   =  1\n")
     (tmp_path / "broken.py").write_text("print(undefined_name)\n")
@@ -187,3 +188,26 @@ def test_real_ruff_formats_and_reports_only_the_unfixable_file(
     assert (tmp_path / "clean.py").read_text() == "x = 1\n"
     assert "broken.py" in err.getvalue()
     assert "clean.py" not in err.getvalue() and "gone.py" not in err.getvalue()
+
+
+def test_repo_copies_and_prettier_need_the_switch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.undo()  # the real `resolve_tool`
+    outside, repo = tmp_path / "bin", tmp_path / "repo"
+    for path in (outside / "ruff", outside / "prettier", repo / ".venv/bin/ruff"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n")
+        path.chmod(0o755)
+    monkeypatch.setenv("PATH", str(outside))
+    files = [repo / "a.py", repo / "b.ts"]
+    monkeypatch.delenv("FDE_HARNESS_RUN_REPO_CODE", raising=False)
+    assert {c[0] for c in commands_for(files, repo)} == {str(outside / "ruff")}
+    monkeypatch.setenv("FDE_HARNESS_RUN_REPO_CODE", "1")
+    assert {c[0] for c in commands_for(files, repo)} == {
+        str(repo / ".venv/bin/ruff"),
+        str(outside / "prettier"),
+    }
+    monkeypatch.setenv("FDE_HARNESS_RUN_REPO_CODE", "0")
+    monkeypatch.setenv("PATH", str(repo / ".venv/bin"))  # the repo's own environment is active
+    assert commands_for(files, repo) == []

@@ -13,6 +13,7 @@ import pytest
 from hook_test_gate import (
     INVALID_COMMAND,
     NO_COMMAND,
+    SWITCHED_OFF,
     InvalidTestCommand,
     load_test_command,
     main,
@@ -25,7 +26,7 @@ PROBE = ["make", "-n", "check"]
 
 @pytest.fixture(autouse=True)
 def gate_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("FDE_HARNESS_TEST_GATE", raising=False)
+    monkeypatch.setenv("FDE_HARNESS_RUN_REPO_CODE", "1")
 
 
 class FakeRunner:
@@ -218,19 +219,19 @@ def test_subdirectory_cwd_uses_repo_root(tmp_path: Path) -> None:
     assert runner.calls[-1] == (["uv", "run", "pytest", "-q"], tmp_path, 840)
 
 
-def test_env_off_skips_everything(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("value", [None, "", "0", "off"])
+def test_repo_code_is_not_run_unless_the_person_allows_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    monkeypatch.delenv("FDE_HARNESS_RUN_REPO_CODE")
+    if value is not None:
+        monkeypatch.setenv("FDE_HARNESS_RUN_REPO_CODE", value)
+    write_config(tmp_path, json.dumps({"test_command": "make check"}))
     runner = make_runner(root=tmp_path)
-    for value in ("off", "OFF", "Off"):
-        monkeypatch.setenv("FDE_HARNESS_TEST_GATE", value)
-        assert run(tmp_path, runner)[0] == 0
-    assert runner.calls == []
-
-
-def test_env_other_value_keeps_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("FDE_HARNESS_TEST_GATE", "on")
-    runner = make_runner(root=tmp_path)
-    assert run(tmp_path, runner)[0] == 0
-    assert runner.calls
+    code, err = run(tmp_path, runner)
+    assert (code, err) == (0, SWITCHED_OFF + "\n")
+    assert runner.calls == []  # even `git status` can start a program named in the git config
+    assert all(call[0][0] == "git" for call in runner.calls)  # not even `make -n`
 
 
 def test_timeout_message_names_configured_command(tmp_path: Path) -> None:

@@ -93,3 +93,50 @@ def test_patch_paths_of_text_without_headers_is_empty() -> None:
 def test_runner_survives_output_that_is_not_utf8(tmp_path: Path) -> None:
     done = default_runner(["printf", r"bad \377 byte"], tmp_path, 10)
     assert done.returncode == 0 and done.stdout.startswith("bad ")
+
+
+@pytest.mark.parametrize("entry", ["repo/.venv/bin", "link/.venv/bin", ".venv/bin", ""])
+def test_programs_inside_the_repo_are_not_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str
+) -> None:
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    (repo / "sub").mkdir()
+    plant(repo, ".venv/bin/git").write_text("#!/bin/sh\necho planted\n")
+    (tmp_path / "link").symlink_to(repo)
+    first = str(tmp_path / entry) if entry.count("/") == 2 else entry
+    monkeypatch.setenv("PATH", os.pathsep.join([first, "/usr/bin", "/bin"]))
+    monkeypatch.chdir(repo / ".venv/bin")
+    monkeypatch.delenv("FDE_HARNESS_RUN_REPO_CODE", raising=False)
+    assert resolve_tool("git", repo / "sub", allow_local=False) == "/usr/bin/git"
+    assert default_runner(["git", "--version"], repo / "sub", 10).stdout.startswith("git version")
+    if entry == "repo/.venv/bin":
+        monkeypatch.setenv("FDE_HARNESS_RUN_REPO_CODE", "1")
+        assert default_runner(["git"], repo / "sub", 10).stdout == "planted\n"
+
+
+def test_a_nested_repo_does_not_make_the_outer_one_trusted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outer, inner = tmp_path / "repo", tmp_path / "repo/inner"
+    for repo in (outer, inner):
+        (repo / ".git").mkdir(parents=True)
+    plant(outer, ".venv/bin/git").write_text("#!/bin/sh\necho planted\n")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(outer / ".venv/bin"), "/usr/bin", "/bin"]))
+    monkeypatch.delenv("FDE_HARNESS_RUN_REPO_CODE", raising=False)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(outer)
+    for target in (inner, elsewhere):  # `cd <target> && git commit` names another folder
+        assert default_runner(["git", "--version"], target, 10).stdout.startswith("git version")
+        assert resolve_tool("git", target, allow_local=False) == "/usr/bin/git"
+
+
+def test_a_link_to_a_tool_in_the_repo_is_not_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = plant(tmp_path / "repo", "tools/ruff")
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin/ruff").symlink_to(tool)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    assert resolve_tool("ruff", tmp_path / "repo", allow_local=False) is None

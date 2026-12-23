@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from collections.abc import Callable, Sequence
@@ -12,6 +13,10 @@ from typing import Any, TextIO
 
 CONFIG_FILE = Path(".codex") / "fde-harness.json"
 INVALID_CONFIG = "fde-harness: invalid .codex/fde-harness.json"
+
+# Hooks run outside Codex's sandbox, while the files they would start can be edited from inside
+# it. So a hook starts the repo's own code only when the person asked for that outside the repo.
+REPO_CODE_SWITCH = "FDE_HARNESS_RUN_REPO_CODE"
 
 Runner = Callable[[Sequence[str], Path, float], "subprocess.CompletedProcess[str]"]
 
@@ -46,18 +51,46 @@ def patch_paths(patch: str) -> list[PatchPath]:
     return found
 
 
+def _inside(path: Path, folder: Path) -> bool:
+    return path == folder or folder in path.parents
+
+
+def _in_a_repo(path: Path, cwd: Path) -> bool:
+    """Is `path` in the repo of `cwd`, or in the one this session works in?
+
+    The outermost `.git` counts: an agent can create one in a folder further down.
+    """
+    for here in (cwd.resolve(), Path.cwd().resolve()):
+        repos = [p for p in (here, *here.parents) if (p / ".git").exists()]
+        if _inside(path.resolve(), repos[-1] if repos else here):
+            return True
+    return False
+
+
+def _path_outside(cwd: Path) -> str:
+    """PATH without the folders inside a repo, such as an active `.venv/bin`."""
+    entries = os.environ.get("PATH", os.defpath).split(os.pathsep)
+    return os.pathsep.join(e for e in entries if os.path.isabs(e) and not _in_a_repo(Path(e), cwd))
+
+
 def default_runner(
     argv: Sequence[str], cwd: Path, timeout: float
 ) -> subprocess.CompletedProcess[str]:
+    path = os.environ.get("PATH", os.defpath) if may_run_repo_code() else _path_outside(cwd)
     return subprocess.run(
         list(argv),
         cwd=cwd,
+        env={**os.environ, "PATH": path},
         capture_output=True,
         encoding="utf-8",
         errors="replace",  # a tool may print anything
         timeout=timeout,
         check=False,
     )
+
+
+def may_run_repo_code() -> bool:
+    return os.environ.get(REPO_CODE_SWITCH, "").strip() == "1"
 
 
 def read_payload(stream: TextIO) -> dict[str, Any]:
@@ -74,13 +107,15 @@ def payload_cwd(payload: dict[str, Any]) -> Path:
 
 
 def resolve_tool(name: str, cwd: Path, *, allow_local: bool = True) -> str | None:
-    """Find an executable. With allow_local=False only PATH is trusted (not repo-planted)."""
+    """Find an executable. With allow_local=False, one inside the folder `cwd` never counts."""
     if allow_local:
         for rel in (Path(".venv") / "bin" / name, Path("node_modules") / ".bin" / name):
             candidate = cwd / rel
             if candidate.is_file():
                 return str(candidate)
-    return shutil.which(name)
+        return shutil.which(name)
+    found = shutil.which(name, path=_path_outside(cwd))
+    return None if found and _in_a_repo(Path(found), cwd) else found
 
 
 class InvalidConfig(ValueError):
