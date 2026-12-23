@@ -1,4 +1,4 @@
-.PHONY: check dashboard dashboard-dev lint typecheck test context pinned harness codex-check setup db-up db-down test-db migrate run serve check-models eval feedback demo-local browser
+.PHONY: check dashboard dashboard-dev lint typecheck test context pinned harness codex-check setup db-up db-down test-db migrate run serve check-models eval feedback demo-local browser schedule unschedule
 
 check: lint typecheck test context pinned harness dashboard
 
@@ -63,6 +63,13 @@ check-models:
 # Stops starting cases at $4. One case only: make eval ARGS="--case busy-day"
 eval:
 	uv run python -m backend.app.cli eval $(ARGS)
+
+# Every weekday morning on this Mac, and the dashboard on http://localhost:8010.
+schedule: dashboard
+	uv run python -m backend.app.cli schedule install
+
+unschedule:
+	uv run python -m backend.app.cli schedule remove
 
 # Counts only: how many items you marked useful in the last 30 days.
 feedback:

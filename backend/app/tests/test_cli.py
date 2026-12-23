@@ -8,7 +8,7 @@ import subprocess
 import sys
 import textwrap
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, time
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -30,6 +30,7 @@ from backend.app.features.llm.client import LlmError
 from backend.app.features.llm.fake import FakeLlm
 from backend.app.features.review.testing import FakeReviewer
 from backend.app.features.runs.repo import RunStore
+from backend.app.features.schedule.launchd import JobRefused
 from backend.app.features.web.testing import web_settings
 
 EMPTY = '{"date": "2026-12-14", "items": [], "blocks": []}'
@@ -365,6 +366,54 @@ def test_serve_listens_on_this_computer_only(monkeypatch: pytest.MonkeyPatch) ->
     assert cli.main(["serve", "--port", "8123"]) == 0
     assert served == [{"host": "127.0.0.1", "port": 8123, "access_log": False}]
     assert set(asked[0]) == {"database_url", "app_access_token", "session_secret"}
+
+
+def test_schedule_refuses_another_time_zone(monkeypatch: pytest.MonkeyPatch, capsys: Out) -> None:
+    """Spec 017, checks 4 and 5."""
+    made: list[Any] = []
+
+    class Jobs:
+        def install(self, *job: Any) -> None:
+            made.append(job)
+            if len(made) == 2:
+                raise JobRefused("the.job")
+
+    monkeypatch.setattr(cli, "Launchd", Jobs)
+    monkeypatch.setattr(cli, "load_settings", lambda **_: Settings(_env_file=None))
+    monkeypatch.setattr("shutil.which", lambda _: "/opt/bin/uv")
+    monkeypatch.setattr(cli, "system_zone", lambda: "Asia/Karachi")
+    assert (cli.main(["schedule", "install"]), made) == (1, [])
+    assert "Asia/Karachi" in capsys.readouterr().out
+    monkeypatch.setattr(cli, "system_zone", lambda: "Europe/London")
+    assert cli.main(["schedule", "install"]) == 0
+    assert made == [(cli.ROOT, Path("/opt/bin/uv"), time(9))]
+    assert cli.main(["schedule", "install"]) == 1
+    assert "the.job" in capsys.readouterr().out
+
+
+def test_schedule_can_be_removed_with_broken_settings(
+    monkeypatch: pytest.MonkeyPatch, capsys: Out
+) -> None:
+    """Spec 017, check 6."""
+
+    class Jobs:
+        stuck = False
+
+        def remove(self) -> None:
+            if self.stuck:
+                raise JobRefused("the.job")
+
+    def broken(**_: Any) -> Settings:
+        raise ValueError("BRIEFING_AT is wrong")
+
+    monkeypatch.setattr(cli, "Launchd", Jobs)
+    monkeypatch.setattr(cli, "load_settings", broken)
+    assert cli.main(["schedule", "remove"]) == 0
+    assert "removed" in capsys.readouterr().out
+    Jobs.stuck = True
+    assert cli.main(["schedule", "remove"]) == 1
+    out = capsys.readouterr().out
+    assert "the.job" in out and "removed" not in out
 
 
 def test_langsmith_is_switched_off(monkeypatch: pytest.MonkeyPatch) -> None:
