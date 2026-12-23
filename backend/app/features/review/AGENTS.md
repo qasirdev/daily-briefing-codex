@@ -14,6 +14,7 @@ Spec: `specs/008-reviewers.md`.
 - Pure code: no client, no I/O. `briefing/graph.py` makes the calls.
 - A reply counts only with exactly one verdict for every asked entry. Otherwise the reviewer failed.
 - `None` for a reviewer means that it failed, and a failure holds the briefing.
+- Any doubt removes a `proposal:<n>`. It never causes a repair, a hold or an adversary call.
 - Codes are `<category>:<entry>`, both from our own lists.
 
 ## Never

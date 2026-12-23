@@ -1,13 +1,25 @@
 """Saved briefings in Postgres (spec 005, check 1)."""
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.features.briefing.store import ConcernView, SourceView, SqlBriefingStore
-from backend.app.features.briefing.tests.fakes import DAY, FOCUS, REPORT, STANDUP, briefing, inputs
+from backend.app.features.briefing.tests.fakes import (
+    CHANGE,
+    DAY,
+    FOCUS,
+    FOLLOW_UP,
+    REMEMBER,
+    REPORT,
+    STANDUP,
+    briefing,
+    inputs,
+)
+from backend.app.features.db.models import Proposal, Task
 from backend.app.features.runs.repo import RunStore
 
 pytestmark = pytest.mark.db
@@ -107,3 +119,36 @@ async def test_only_a_held_briefing_of_that_run_can_be_decided(db_sessionmaker: 
     third = await _new_run(db_sessionmaker)
     await store.save(third, briefing(), inputs())
     assert await store.review(third, "discarded") == "not_held"  # published without a hold
+
+
+async def test_proposals_are_saved_and_change_nothing_else(db_sessionmaker: Sessions) -> None:
+    """Spec 012, check 1."""
+    store, run_id = SqlBriefingStore(db_sessionmaker), await _new_run(db_sessionmaker)
+    await store.save(run_id, briefing(proposals=[FOLLOW_UP, CHANGE]), inputs())
+    view = await store.for_date(DAY)
+    assert view is not None
+    first, second = view.proposals
+    assert (first.kind, first.text, first.task) == ("create_task", "Share the report", None)
+    assert (first.due_date, first.priority, first.status) == (date(2026, 12, 15), 2, "proposed")
+    assert first.reason == "The report needs readers"
+    assert second.task == first.sources[0] == SourceView("task", "t1", "Write report")
+    async with db_sessionmaker() as session:
+        assert (await session.scalars(select(Task))).all() == []
+
+
+async def test_a_later_run_removes_only_undecided_proposals(db_sessionmaker: Sessions) -> None:
+    """Spec 012, check 6."""
+    store, first = SqlBriefingStore(db_sessionmaker), await _new_run(db_sessionmaker)
+    await store.save(first, briefing(proposals=[FOLLOW_UP, CHANGE]), inputs())
+    async with db_sessionmaker() as session:
+        await session.execute(
+            update(Proposal).where(Proposal.kind == "change_task").values(status="applied")
+        )
+        await session.commit()
+    second = await _new_run(db_sessionmaker)
+    await store.save(second, briefing(proposals=[REMEMBER]), inputs())
+    async with db_sessionmaker() as session:
+        kept = (await session.execute(select(Proposal.run_id, Proposal.kind))).all()
+    assert {tuple(row) for row in kept} == {(first, "change_task"), (second, "remember")}
+    view = await store.for_date(DAY)
+    assert view is not None and [p.kind for p in view.proposals] == ["remember"]

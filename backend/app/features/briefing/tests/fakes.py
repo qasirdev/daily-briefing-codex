@@ -45,6 +45,19 @@ REPORT: dict[str, Any] = {
 }
 FOCUS: dict[str, Any] = {"start": "10:00", "end": "11:30", "task_id": "t1", "text": "Draft it"}
 
+FOLLOW_UP: dict[str, Any] = {
+    "kind": "create_task",
+    "task_id": None,
+    "text": "Share the report",
+    "due_date": "2026-12-15",
+    "priority": 2,
+    "reason": "The report needs readers",
+    "sources": [{"kind": "task", "id": "t1"}],
+}
+CHANGE: dict[str, Any] = {**FOLLOW_UP, "kind": "change_task", "task_id": "t1", "text": None}
+FINISH: dict[str, Any] = {**CHANGE, "kind": "finish_task", "due_date": None, "priority": None}
+REMEMBER: dict[str, Any] = {**FINISH, "kind": "remember", "task_id": None, "text": "Write early"}
+
 
 def reply(**changes: Any) -> str:
     whole = {"date": DAY.isoformat(), "items": [MEETING, REPORT], "blocks": [FOCUS]}

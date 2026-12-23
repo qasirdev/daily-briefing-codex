@@ -9,6 +9,7 @@ from backend.app.features.db.text import Storable
 
 MAX_ITEMS = 12
 MAX_BLOCKS = 8
+MAX_PROPOSALS = 4
 
 
 class _Reply(BaseModel):
@@ -43,10 +44,25 @@ class FocusBlock(_Reply):
     ]
 
 
+class Proposal(_Reply):
+    """A suggested action. Which fields a kind needs is checked in `validate.py`."""
+
+    kind: Literal["create_task", "change_task", "finish_task", "remember"]
+    task_id: Annotated[str, Field(min_length=1, max_length=256)] | None
+    text: Annotated[str, Field(min_length=1, max_length=200)] | None  # a title, or what to remember
+    due_date: date | None
+    priority: Annotated[int, Field(ge=1, le=3)] | None
+    reason: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200), Storable
+    ]
+    sources: Annotated[list[Source], Field(min_length=1)]
+
+
 class Briefing(_Reply):
     date: date
     items: Annotated[list[BriefingItem], Field(max_length=MAX_ITEMS)]
     blocks: Annotated[list[FocusBlock], Field(max_length=MAX_BLOCKS)]
+    proposals: Annotated[list[Proposal], Field(max_length=MAX_PROPOSALS)] = []
 
 
 class TaskInput(BaseModel):

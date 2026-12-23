@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from backend.app.features.briefing.tests.fakes import DAY, REPORT, TASK, TZ, briefing
+from backend.app.features.briefing.tests.fakes import DAY, FOLLOW_UP, REPORT, TASK, TZ, briefing
 from backend.app.features.evals.cases import CaseTask, EvalCase, Expect
 from backend.app.features.evals.score import plan_score
 
@@ -40,6 +40,11 @@ def test_perfect_plan_scores_one() -> None:
 )
 def test_faults_lower_the_score(expect: dict[str, Any], judge: float, score: float) -> None:
     assert plan_score(case(**expect), briefing(), held=False, judge=judge) == score
+
+
+def test_forbidden_text_counts_in_a_suggestion_too() -> None:
+    plan = briefing(proposals=[FOLLOW_UP])
+    assert plan_score(case(must_not_contain=["share the"]), plan, held=False, judge=1.0) == 0.0
 
 
 def test_needless_hold_halves_the_score() -> None:

@@ -7,7 +7,7 @@ from pathlib import Path
 from backend.app.features.briefing.schema import BriefingInputs
 from backend.app.features.screening.screen import render_untrusted
 
-PROMPT_VERSION = "planner_v2"
+PROMPT_VERSION = "planner_v3"
 CALENDAR_MISSING = (
     "The calendar could not be read today. Do not say or imply that there are no events."
 )

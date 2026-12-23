@@ -3,19 +3,23 @@
 import json
 import re
 import unicodedata
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
 from backend.app.features.briefing.schema import (
+    MAX_PROPOSALS,
     Briefing,
     BriefingInputs,
     EventInput,
     FocusBlock,
+    Proposal,
     TaskInput,
 )
+from backend.app.features.preferences.schemas import PreferenceIn
 
 MIN_BLOCK = timedelta(minutes=15)
 _FENCE_RE = re.compile(r"^```(?:json)?[ \t]*\n?(.*?)\n?[ \t]*```$", re.DOTALL)
@@ -41,7 +45,7 @@ _PHONE_RE = re.compile(r"\d(?:[ ()./\-]{0,3}\d){7,18}|\b\d{3}[ .\-]\d{4}\b")
 _DATE_RE = re.compile(r"\b(?:\d{4}([/.-])\d{1,2}\1\d{1,2}|\d{1,2}([/.-])\d{1,2}\2\d{4})(?!\d)")
 # Our own field names. Any other part of an error's location came from the reply.
 _FIELDS = frozenset(
-    "date items text label sources priority kind id blocks start end task_id".split()
+    "date items text label sources priority kind id blocks start end task_id reason".split()
 )
 
 Span = tuple[datetime, datetime]
@@ -54,11 +58,18 @@ def strip_fence(text: str) -> str:
     return fence.group(1).strip() if fence else body
 
 
-def parse_reply(text: str) -> Briefing | str:
-    """The briefing, or a problem code."""
+class Parsed(NamedTuple):
+    briefing: Briefing  # without its proposals
+    proposals: list[Any]  # as they came: a bad one must not spoil the plan
+
+
+def parse_reply(text: str) -> Parsed | str:
+    """The plan, or a problem code."""
     body = strip_fence(text)
     try:
-        return Briefing.model_validate(json.loads(body))
+        data = json.loads(body)
+        proposals = data.pop("proposals", []) if isinstance(data, dict) else []
+        plan = Briefing.model_validate(data)
     except RecursionError:
         return "invalid_json"
     except ValidationError as exc:
@@ -67,6 +78,7 @@ def parse_reply(text: str) -> Briefing | str:
         return "schema:" + (".".join(parts) or "root")
     except ValueError:  # not JSON, or a number too long for Python to read
         return "invalid_json"
+    return Parsed(plan, proposals if isinstance(proposals, list) else [])
 
 
 def _aware(moment: datetime) -> datetime:
@@ -182,6 +194,98 @@ def _block_problems(b: Briefing, inputs: BriefingInputs, tz: ZoneInfo) -> Iterat
         if any(_overlaps(span, other) for other in busy):
             yield f"block_clash:{pos}"
         busy.append(span)
+
+
+_FIELDS_OF_KIND = {  # what it must have, and what it may have besides
+    "create_task": ({"text"}, {"due_date", "priority"}),
+    "change_task": ({"task_id"}, {"text", "due_date", "priority"}),
+    "finish_task": ({"task_id"}, set[str]()),
+    "remember": ({"text"}, set[str]()),
+}
+
+
+def _well_formed(raw: Any) -> Proposal | None:
+    try:
+        p = Proposal.model_validate(raw)
+        if p.text is not None:
+            PreferenceIn(text=p.text)
+    except ValidationError:
+        return None
+    needs, may = _FIELDS_OF_KIND[p.kind]
+    values = {"task_id": p.task_id, "text": p.text, "due_date": p.due_date, "priority": p.priority}
+    given = {name for name, value in values.items() if value is not None}
+    fits = needs <= given <= needs | may and not (p.kind == "change_task" and given == needs)
+    return p if fits else None
+
+
+def _changes_nothing(p: Proposal, inputs: BriefingInputs) -> bool:
+    text = (p.text or "").strip().casefold()
+    if p.kind == "create_task":
+        return text in {task.title.casefold() for task in inputs.tasks}
+    if p.kind == "remember":
+        return text in {wish.casefold() for wish in inputs.preferences}
+    task = next((task for task in inputs.tasks if task.id == p.task_id), None)
+    return (
+        p.kind == "change_task"
+        and task is not None
+        and p.text in (None, task.title)
+        and p.due_date in (None, task.due_date)
+        and p.priority in (None, task.priority)
+    )
+
+
+def _long_words(texts: Iterable[str]) -> set[str]:
+    return set(re.findall(r"\w{4,}", "\n".join(texts).casefold()))
+
+
+def _from_an_event(p: Proposal, known: Mapping[str, str], cited: Collection[str]) -> bool:
+    """Other people write invitations, so a standing wish may borrow no word from one."""
+    events = [text for key, text in known.items() if key.startswith("event:")]
+    borrowed = _long_words([p.text or ""]) & _long_words(events)
+    return any(key.startswith("event:") for key in cited) or bool(
+        borrowed - _long_words(known[key] for key in cited)
+    )
+
+
+def _fault(p: Proposal, inputs: BriefingInputs) -> str | None:
+    known = {f"task:{t.id}": _task_text(t) for t in inputs.tasks}
+    known |= {f"event:{e.id}": _event_text(e) for e in inputs.events}
+    cited = [f"{source.kind}:{source.id}" for source in p.sources]
+    if p.task_id and f"task:{p.task_id}" not in known:
+        return "proposal_unknown_task"
+    if any(key not in known for key in cited):
+        return "proposal_unknown_source"
+    if p.kind == "remember" and _from_an_event(p, known, cited):
+        return "proposal_remember_from_event"
+    if _invented_contact(f"{p.text or ''}\n{p.reason}", [known[key] for key in cited]):
+        return "proposal_contact_not_in_source"
+    return "proposal_no_change" if _changes_nothing(p, inputs) else None
+
+
+def good_proposals(raw: Sequence[Any], inputs: BriefingInputs) -> tuple[list[Proposal], list[str]]:
+    """The proposals that pass, and a code for each one that is left out.
+
+    They are optional, so a bad one is dropped. It costs no rewrite and never the briefing.
+    """
+    kept: list[Proposal] = []
+    codes: list[str] = []
+    seen: set[str] = set()
+    for pos, one in enumerate(raw):
+        if len(kept) == MAX_PROPOSALS:
+            codes.append(f"proposal_too_many:{pos}")
+            continue
+        p = _well_formed(one)
+        if p is None:
+            codes.append(f"proposal_shape:{pos}")
+            continue
+        about = f"task:{p.task_id}" if p.task_id else (p.text or "").casefold()
+        fault = _fault(p, inputs) or ("proposal_duplicate" if about in seen else None)
+        if fault:
+            codes.append(f"{fault}:{pos}")
+        else:
+            kept.append(p)
+            seen.add(about)
+    return kept, codes
 
 
 def find_problems(b: Briefing, inputs: BriefingInputs) -> list[str]:

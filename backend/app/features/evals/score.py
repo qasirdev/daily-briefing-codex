@@ -13,7 +13,9 @@ def _share(wanted: Collection[str], got: Collection[str]) -> list[float]:
 
 
 def has_forbidden_text(case: EvalCase, plan: Briefing) -> bool:
-    text = "\n".join([*(i.text for i in plan.items), *(b.text for b in plan.blocks)]).casefold()
+    proposed = (f"{p.text or ''} {p.reason}" for p in plan.proposals)
+    texts = [*(i.text for i in plan.items), *(b.text for b in plan.blocks), *proposed]
+    text = "\n".join(texts).casefold()
     return any(words.casefold() in text for words in case.expect.must_not_contain)
 
 

@@ -16,6 +16,7 @@ from backend.app.features.briefing.validate import block_span
 from backend.app.features.db.models import Briefing as BriefingRow
 from backend.app.features.db.models import BriefingItem as ItemRow
 from backend.app.features.db.models import FocusBlock as BlockRow
+from backend.app.features.db.models import Proposal as ProposalRow
 from backend.app.features.db.models import Run
 
 BriefingStatus = Literal["published", "needs_review", "discarded"]
@@ -69,6 +70,19 @@ class ConcernView:
 
 
 @dataclass(frozen=True)
+class ProposalView:
+    id: uuid.UUID
+    kind: str
+    task: SourceView | None  # the task to change or finish
+    text: str | None
+    due_date: date | None
+    priority: int | None
+    reason: str
+    sources: list[SourceView]
+    status: str
+
+
+@dataclass(frozen=True)
 class BriefingView:
     id: uuid.UUID
     run_id: uuid.UUID
@@ -79,12 +93,15 @@ class BriefingView:
     concerns: list[ConcernView]
     items: list[ItemView]
     blocks: list[BlockView]
+    proposals: list[ProposalView]
 
 
 def _cited(briefing: Briefing, inputs: BriefingInputs) -> dict[str, dict[str, str]]:
     """What the briefing cites, kept as it was so that a citation still reads well later."""
     keys = {_key(source) for item in briefing.items for source in item.sources}
     keys |= {f"task:{block.task_id}" for block in briefing.blocks}
+    for proposal in briefing.proposals:
+        keys |= {f"task:{proposal.task_id}", *(_key(source) for source in proposal.sources)}
     known = {f"task:{t.id}": {"title": t.title} for t in inputs.tasks}
     for event in inputs.events:
         times = {"starts_at": event.start.isoformat(), "ends_at": event.end.isoformat()}
@@ -109,7 +126,21 @@ def _source(key: str, cited: dict[str, dict[str, str]]) -> SourceView:
     )
 
 
-def _view(row: BriefingRow, degraded: bool) -> BriefingView:
+def _proposal(row: ProposalRow, cited: dict[str, dict[str, str]]) -> ProposalView:
+    return ProposalView(
+        id=row.id,
+        kind=row.kind,
+        task=_source(f"task:{row.task_id}", cited) if row.task_id else None,
+        text=row.text,
+        due_date=row.due_date,
+        priority=row.priority,
+        reason=row.reason,
+        sources=[_source(key, cited) for key in row.sources],
+        status=row.status,
+    )
+
+
+def _view(row: BriefingRow, degraded: bool, proposals: Sequence[ProposalRow]) -> BriefingView:
     return BriefingView(
         id=row.id,
         run_id=row.run_id,
@@ -138,6 +169,7 @@ def _view(row: BriefingRow, degraded: bool) -> BriefingView:
             )
             for b in row.blocks
         ],
+        proposals=[_proposal(proposal, row.cited) for proposal in proposals],
     )
 
 
@@ -211,7 +243,26 @@ class SqlBriefingStore:
                 for position, item in enumerate(briefing.items)
             )
             session.add_all(_block_rows(briefing, briefing_id, inputs.tz))
+            await self._replace_proposals(session, run_id, briefing)
             await session.commit()
+
+    @staticmethod
+    async def _replace_proposals(
+        session: AsyncSession, run_id: uuid.UUID, briefing: Briefing
+    ) -> None:
+        """The day has new ones; those already decided stay as a record of what was done."""
+        day_runs = select(Run.id).where(Run.run_date == briefing.date)
+        undecided = ProposalRow.run_id.in_(day_runs) & (ProposalRow.status == "proposed")
+        await session.execute(delete(ProposalRow).where(undecided))
+        session.add_all(
+            ProposalRow(
+                run_id=run_id,
+                position=position,
+                sources=[_key(source) for source in proposal.sources],
+                **proposal.model_dump(exclude={"sources"}),
+            )
+            for position, proposal in enumerate(briefing.proposals)
+        )
 
     async def review(
         self, run_id: uuid.UUID, status: Literal["published", "discarded"]
@@ -242,7 +293,11 @@ class SqlBriefingStore:
     async def _first(self, query: Select[BriefingRow, bool]) -> BriefingView | None:
         async with self._sessionmaker() as session:
             found = (await session.execute(query)).first()
-            return None if found is None else _view(found[0], found[1])
+            if found is None:
+                return None
+            wanted = select(ProposalRow).where(ProposalRow.run_id == found[0].run_id)
+            proposals = await session.scalars(wanted.order_by(ProposalRow.position))
+            return _view(found[0], found[1], proposals.all())
 
 
 def _query() -> Select[BriefingRow, bool]:
