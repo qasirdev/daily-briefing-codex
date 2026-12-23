@@ -25,6 +25,13 @@ test("lists runs with their outcome and cost, and pages back and forth", async (
   expect(await screen.findByText("Published")).toBeVisible();
 });
 
+test("a held run still says so after the owner decided about it", async () => {
+  const held = { ...run, verdict: "escalate" };
+  serve({ "GET /api/runs": { body: { runs: [held], next: null } } });
+  show(<RunHistory />);
+  expect(await screen.findByText("Held by the reviewers")).toBeVisible();
+});
+
 test("shows a run's models, tokens, cost and steps", async () => {
   const steps = [
     {

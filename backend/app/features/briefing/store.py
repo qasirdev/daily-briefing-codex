@@ -1,12 +1,13 @@
 """Saved briefings: one per date, replaced only by a later run. Never logs their text."""
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal, Protocol
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Select, delete, func, select
+from sqlalchemy import Select, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -18,6 +19,7 @@ from backend.app.features.db.models import FocusBlock as BlockRow
 from backend.app.features.db.models import Run
 
 BriefingStatus = Literal["published", "needs_review", "discarded"]
+ReviewResult = Literal["done", "already_decided", "not_held"]
 
 
 class BriefingStore(Protocol):
@@ -27,6 +29,7 @@ class BriefingStore(Protocol):
         briefing: Briefing,
         inputs: BriefingInputs,
         status: BriefingStatus = "published",
+        concerns: Sequence[str] = (),
     ) -> None: ...
 
 
@@ -50,10 +53,19 @@ class ItemView:
 
 @dataclass(frozen=True)
 class BlockView:
+    position: int  # in the reviewed plan; the list itself is in order of time
     starts_at: datetime
     ends_at: datetime
     task: SourceView
     text: str
+
+
+@dataclass(frozen=True)
+class ConcernView:
+    """A reviewer's category, and the entry it is about: `item:0`, `block:0` or `briefing`."""
+
+    category: str
+    entry: str
 
 
 @dataclass(frozen=True)
@@ -64,6 +76,7 @@ class BriefingView:
     created_at: datetime
     status: str
     degraded: bool  # some input could not be read
+    concerns: list[ConcernView]
     items: list[ItemView]
     blocks: list[BlockView]
 
@@ -104,6 +117,7 @@ def _view(row: BriefingRow, degraded: bool) -> BriefingView:
         created_at=row.created_at,
         status=row.status,
         degraded=degraded,
+        concerns=[ConcernView(*code.split(":", 1)) for code in row.concerns],
         items=[
             ItemView(
                 i.position,
@@ -115,7 +129,13 @@ def _view(row: BriefingRow, degraded: bool) -> BriefingView:
             for i in row.items
         ],
         blocks=[
-            BlockView(b.starts_at, b.ends_at, _source(f"task:{b.task_id}", row.cited), b.text)
+            BlockView(
+                b.position,
+                b.starts_at,
+                b.ends_at,
+                _source(f"task:{b.task_id}", row.cited),
+                b.text,
+            )
             for b in row.blocks
         ],
     )
@@ -123,13 +143,14 @@ def _view(row: BriefingRow, degraded: bool) -> BriefingView:
 
 def _block_rows(briefing: Briefing, briefing_id: uuid.UUID, tz: str) -> list[BlockRow]:
     rows = []
-    for block in briefing.blocks:
+    for position, block in enumerate(briefing.blocks):
         span = block_span(block, briefing.date, ZoneInfo(tz))
         if span is None:
             raise ValueError("focus block was not validated")
         rows.append(
             BlockRow(
                 briefing_id=briefing_id,
+                position=position,
                 starts_at=span[0],
                 ends_at=span[1],
                 task_id=block.task_id,
@@ -149,6 +170,7 @@ class SqlBriefingStore:
         briefing: Briefing,
         inputs: BriefingInputs,
         status: BriefingStatus = "published",
+        concerns: Sequence[str] = (),
     ) -> None:
         """Another run takes the date over; saving the same run again changes nothing."""
         row = insert(BriefingRow).values(
@@ -157,6 +179,7 @@ class SqlBriefingStore:
             briefing_date=briefing.date,
             status=status,
             cited=_cited(briefing, inputs),
+            concerns=list(concerns),
         )
         upsert = row.on_conflict_do_update(
             constraint="uq_briefings_briefing_date",
@@ -166,6 +189,7 @@ class SqlBriefingStore:
                 "status": row.excluded.status,
                 "reviewed_at": None,
                 "cited": row.excluded.cited,
+                "concerns": row.excluded.concerns,
             },
             where=BriefingRow.run_id != row.excluded.run_id,
         ).returning(BriefingRow.id)
@@ -188,6 +212,24 @@ class SqlBriefingStore:
             )
             session.add_all(_block_rows(briefing, briefing_id, inputs.tz))
             await session.commit()
+
+    async def review(
+        self, run_id: uuid.UUID, status: Literal["published", "discarded"]
+    ) -> ReviewResult:
+        """The owner's decision about the held text that this run wrote, made once."""
+        wrote = BriefingRow.run_id == run_id
+        held = wrote & (BriefingRow.status == "needs_review")
+        change = update(BriefingRow).where(held).values(status=status, reviewed_at=func.now())
+        async with self._sessionmaker() as session:
+            done = await session.scalar(change.returning(BriefingRow.id))
+            await session.commit()
+            if done is not None:
+                return "done"
+            decided = select(BriefingRow.status).where(wrote, BriefingRow.reviewed_at.is_not(None))
+            earlier = await session.scalar(decided)
+        if earlier is None:
+            return "not_held"
+        return "done" if earlier == status else "already_decided"
 
     async def for_date(self, day: date) -> BriefingView | None:
         return await self._first(_query().where(BriefingRow.briefing_date == day))

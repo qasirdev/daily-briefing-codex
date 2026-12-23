@@ -18,6 +18,7 @@ The server behind the dashboard: sign in, read briefings and runs, and keep the 
 |---|---|
 | `POST /api/session`, `GET`, `DELETE` | sign in, check, sign out |
 | `GET /api/briefing?day=` | that day's briefing (default today), its latest run, and the next run time |
+| `POST /api/briefing/{run_id}/review` | publish or discard a held briefing (spec 009) |
 | `GET /api/runs?before=` | runs, newest first, 20 at a time |
 | `GET /api/runs/{id}` | one run with its steps |
 | `GET`, `POST /api/tasks`; `PATCH`, `DELETE /api/tasks/{id}` | the task list |

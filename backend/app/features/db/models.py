@@ -115,6 +115,10 @@ class Briefing(Base):
     cited: Mapped[dict[str, dict[str, str]]] = mapped_column(
         JSONB, default=dict, server_default=sql_text("'{}'::jsonb")
     )
+    # Why it was held: "<category>:<entry>" codes from the reviewers, never their words.
+    concerns: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=sql_text("'[]'::jsonb")
+    )
 
     items: Mapped[list["BriefingItem"]] = relationship(
         back_populates="briefing",
@@ -164,6 +168,7 @@ class FocusBlock(Base):
     briefing_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("briefings.id", ondelete="CASCADE"), index=True
     )
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default=sql_text("0"))
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     task_id: Mapped[str] = mapped_column(String(256))

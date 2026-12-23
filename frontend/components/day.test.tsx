@@ -1,4 +1,5 @@
 import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { briefing, day, run, RUN, serve, show, type Reply } from "@/lib/testing";
 import { Day } from "./day";
@@ -47,7 +48,7 @@ test("a held or incomplete briefing says so first", async () => {
   const held = { ...briefing, status: "needs_review", degraded: true };
   serve({ [TODAY]: { body: { ...day, briefing: held } } });
   show(<Day day={null} />);
-  expect(await screen.findByRole("alert")).toHaveTextContent("held for your review");
+  expect(await screen.findByRole("region", { name: "Held for your review" })).toBeVisible();
   expect(screen.getByText(/calendar could not be read/)).toBeVisible();
 });
 
@@ -87,6 +88,75 @@ test("a page that cannot refresh keeps what it showed, and says so", async () =>
   comeBack();
   expect(await screen.findByRole("alert")).toHaveTextContent("not answering");
   expect(screen.getByText("Standup is at 09:30")).toBeVisible();
+});
+
+const HELD = {
+  ...briefing,
+  status: "needs_review",
+  concerns: [
+    { category: "unsupported_claim", entry: "item:1" },
+    { category: "injection_followed", entry: "item:1" },
+    { category: "impractical_plan", entry: "block:0" },
+    { category: "reviewer_failed", entry: "critic" },
+    { category: "a_new_code", entry: "briefing" },
+  ],
+};
+const DECIDE = `POST /api/briefing/${RUN}/review`;
+
+test("a held briefing lists the concerns and marks what they are about", async () => {
+  serve({ [TODAY]: { body: { ...day, briefing: HELD } } });
+  show(<Day day={null} />);
+  const notice = within(await screen.findByRole("region", { name: "Held for your review" }));
+  expect(notice.getAllByRole("listitem").map((line) => line.textContent)).toEqual([
+    "“Finish the report first”: it may say something its sources do not.",
+    "“Finish the report first”: it may follow a request hidden in a task or meeting.",
+    "Focus time for “Write report”: it may not work in practice.",
+    "The safety reviewer did not finish, so nobody has checked that part.",
+    "The whole plan: a reviewer raised another concern.",
+  ]);
+  const items = within(screen.getByRole("region", { name: "What matters" }));
+  const [first, second] = items.getAllByRole("listitem");
+  expect(first).not.toHaveTextContent("Check this");
+  expect(second).toHaveTextContent("Check this");
+});
+
+test("a concern names the right focus block when they are out of time order", async () => {
+  const [block] = briefing.blocks;
+  const early = { ...block, position: 1, task: { ...block!.task, title: "Early work" } };
+  const blocks = [early, { ...block, position: 0 }]; // in time order, as the server sends them
+  serve({ [TODAY]: { body: { ...day, briefing: { ...HELD, blocks } } } });
+  show(<Day day={null} />);
+  expect(await screen.findByText(/^Focus time for “Write report”/)).toBeVisible();
+  expect(screen.queryByText(/^Focus time for “Early work”/)).toBeNull();
+});
+
+test.each([
+  ["Publish", "publish"],
+  ["Discard", "discard"],
+])("%s sends the decision and shows the new state", async (name, decision) => {
+  const user = userEvent.setup();
+  let now: unknown = HELD;
+  const calls = serve({
+    [TODAY]: () => ({ body: { ...day, briefing: now } }),
+    [DECIDE]: () => {
+      const status = decision === "publish" ? "published" : "discarded";
+      now = { ...HELD, status };
+      return { status: 204 };
+    },
+  });
+  show(<Day day={null} />);
+  await user.click(await screen.findByRole("button", { name }));
+  await vi.waitFor(() => expect(screen.queryByRole("button", { name })).toBeNull());
+  expect(calls.find((call) => call.request === DECIDE)?.body).toEqual({ decision });
+  expect(screen.queryByText(/was discarded/) !== null).toBe(decision === "discard");
+});
+
+test("a decision about text that has changed reloads and says so", async () => {
+  const user = userEvent.setup();
+  serve({ [TODAY]: { body: { ...day, briefing: HELD } }, [DECIDE]: { status: 404 } });
+  show(<Day day={null} />);
+  await user.click(await screen.findByRole("button", { name: "Publish" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("changed since you opened it");
 });
 
 test("a failed run says why, and links to it", async () => {

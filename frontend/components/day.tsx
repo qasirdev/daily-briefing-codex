@@ -8,6 +8,7 @@ import { useLoad } from "@/lib/use-load";
 import { runError } from "@/lib/words";
 import { BriefingItems } from "./briefing-items";
 import { DayStrip } from "./day-strip";
+import { Held } from "./held";
 import { Failed, Loading, Notice } from "./notice";
 
 const MINUTE = 60_000;
@@ -64,17 +65,21 @@ function NoBriefing({ view, isToday }: { view: DayView; isToday: boolean }) {
   );
 }
 
-function Written({ view, now }: { view: DayView; now: Date }) {
+type WrittenProps = {
+  view: DayView;
+  now: Date;
+  problem: string;
+  onDecided: (problem: string) => void;
+};
+
+function Written({ view, now, problem, onDecided }: WrittenProps) {
   const briefing = view.briefing;
   if (!briefing) return null;
   return (
     <>
       <div className="grid gap-3">
-        {briefing.status === "needs_review" && (
-          <Notice urgent>
-            This briefing is held for your review. Do not rely on it until you have checked it.
-          </Notice>
-        )}
+        {problem && <Notice urgent>{problem}</Notice>}
+        {briefing.status === "needs_review" && <Held briefing={briefing} onDecided={onDecided} />}
         {briefing.status === "discarded" && (
           <Notice urgent>This briefing was discarded. It is kept only as a record.</Notice>
         )}
@@ -85,7 +90,7 @@ function Written({ view, now }: { view: DayView; now: Date }) {
       <div className="mt-8 grid gap-x-14 gap-y-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
         <section aria-labelledby="items-heading">
           <h2 id="items-heading">What matters</h2>
-          <BriefingItems items={briefing.items} tz={view.tz} />
+          <BriefingItems briefing={briefing} tz={view.tz} />
           <p className="text-slate mt-8 text-base">
             Written at {clock(briefing.created_at, view.tz)}.{" "}
             <Link href={`/runs/?id=${briefing.run_id}`}>See how</Link>
@@ -101,6 +106,7 @@ export function Day({ day }: { day: string | null }) {
   const query = day ? `?day=${encodeURIComponent(day)}` : "";
   const { data: view, failure, reload } = useLoad(`/api/briefing${query}`, dayView);
   const now = useNow(reload);
+  const [problem, setProblem] = useState("");
   const failed = failure && <Failed failure={failure} onRetry={reload} />;
   if (!view) return failed ?? <Loading />;
 
@@ -117,7 +123,15 @@ export function Day({ day }: { day: string | null }) {
         </nav>
       </div>
       {view.briefing ? (
-        <Written view={view} now={now} />
+        <Written
+          view={view}
+          now={now}
+          problem={problem}
+          onDecided={(found) => {
+            setProblem(found);
+            reload();
+          }}
+        />
       ) : (
         <NoBriefing view={view} isToday={view.day === today} />
       )}
