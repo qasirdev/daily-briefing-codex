@@ -4,19 +4,11 @@ import uuid
 from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from backend.app.features.db.text import Storable
 
 Status = Literal["open", "done"]
-
-
-def _storable(text: str) -> str:
-    """Postgres cannot store a NUL, and UTF-8 has no form for half a character."""
-    if "\0" in text or any("\ud800" <= char <= "\udfff" for char in text):
-        raise ValueError("unsupported character")
-    return text
-
-
-Storable = AfterValidator(_storable)
 
 
 class TaskIn(BaseModel):

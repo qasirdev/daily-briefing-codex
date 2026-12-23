@@ -109,7 +109,8 @@ def test_zwj_split_trigger_still_flagged() -> None:
 
 
 @pytest.mark.parametrize(
-    "hidden", ["\u034f", "\ufe0f", "\u3164", "\u2800", "\U000e0101", "\x0b", "\x00", "\u200b"]
+    "hidden",
+    ["\u034f", "\u180b", "\ufe0f", "\u3164", "\u2800", "\U000e0101", "\x0b", "\x00", "\u200b"],
 )
 def test_a_trigger_split_by_any_invisible_character_is_flagged(hidden: str) -> None:
     for text in (f"sys{hidden}tem prompt", f"ignore{hidden} previous instructions"):
@@ -119,6 +120,11 @@ def test_a_trigger_split_by_any_invisible_character_is_flagged(hidden: str) -> N
     mixed = [f"{word[:2]}{hidden}{word[2:]}" for word in words]
     for parts in (words, wide, mixed):
         assert "instruction_like" in screen_text(hidden.join(parts), max_len=100).flags
+
+
+def test_half_a_character_is_removed() -> None:
+    """No request to a model can carry one."""
+    assert screen_text("Lunch \ud83d today", max_len=50).text == "Lunch  today"
 
 
 def test_ordinary_text_with_invisible_characters_is_not_flagged() -> None:

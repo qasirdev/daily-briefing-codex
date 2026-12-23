@@ -1,0 +1,256 @@
+"""The briefing as a LangGraph graph (spec 005).
+
+State holds plain JSON data only, never clients or secrets, because it is saved after every step.
+Spans and step records carry ids, counts and codes, never text.
+"""
+
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from typing import Any, Literal, Protocol, TypedDict
+from zoneinfo import ZoneInfo
+
+from langgraph.graph import END, START, StateGraph
+from opentelemetry.trace import Span, Tracer
+
+from backend.app.features.briefing.prompt import planner_messages
+from backend.app.features.briefing.schema import (
+    BRIEFING_JSON_SCHEMA,
+    Briefing,
+    BriefingInputs,
+    EventInput,
+    TaskInput,
+)
+from backend.app.features.briefing.store import BriefingStore
+from backend.app.features.briefing.validate import find_problems, parse_reply
+from backend.app.features.calendar.source import (
+    CalendarAuthError,
+    CalendarError,
+    CalendarEvent,
+    CalendarScopeError,
+    CalendarSource,
+)
+from backend.app.features.config.settings import AgentRole
+from backend.app.features.llm.client import LlmClient, LlmReply
+from backend.app.features.runs.limits import LimitRecorder, RunLimits, limited_call
+from backend.app.features.runs.repo import RunState
+from backend.app.features.runs.tracing import StepRecorder, StepResult, set_attrs, traced_step
+from backend.app.features.screening.screen import LIMITS, screen_text
+
+MAX_ATTEMPTS = 3  # one plan and two repairs
+
+
+class BriefingState(TypedDict, total=False):
+    run_id: str
+    run_date: str
+    tz: str
+    raw: dict[str, Any]
+    degraded: list[str]  # inputs that could not be read, e.g. "calendar"
+    inputs: dict[str, Any]
+    reply: str
+    attempts: int
+    draft: dict[str, Any] | None
+    problems: list[str]
+    outcome: Literal["saved", "failed"]
+    error_code: str
+
+
+class RunRecorder(StepRecorder, LimitRecorder, Protocol):
+    """The parts of `RunStore` a run uses."""
+
+    async def create_run(self, run_date: date, prompt_version: str) -> uuid.UUID: ...
+
+    async def run_state(self, run_id: uuid.UUID) -> RunState | None: ...
+
+    async def finish_run(
+        self,
+        run_id: uuid.UUID,
+        status: Literal["succeeded", "failed"],
+        verdict: Literal["allow", "escalate", "block"] | None,
+        error_code: str | None,
+    ) -> None: ...
+
+    async def run_ids_before(self, cutoff: date) -> list[uuid.UUID]: ...
+
+    async def mark_degraded(self, run_id: uuid.UUID, degraded: bool = True) -> None: ...
+
+    async def reopen_run(self, run_id: uuid.UUID) -> bool: ...
+
+
+@dataclass
+class GraphDeps:
+    load_tasks: Callable[[], Awaitable[list[TaskInput]]]
+    calendar: CalendarSource
+    agents: Mapping[AgentRole, LlmClient]
+    store: BriefingStore
+    runs: RunRecorder
+    limits: RunLimits = field(default_factory=RunLimits)
+    tracer: Tracer | None = None
+
+
+def _event_data(event: CalendarEvent) -> dict[str, Any]:
+    return EventInput(
+        id=event.id,
+        title=event.title,
+        start=event.start,
+        end=event.end,
+        all_day=event.all_day,
+        location=event.location or "",
+        description=event.description or "",
+    ).model_dump(mode="json")
+
+
+def _screened(entry: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """The entry with its text fields cleaned, and what was flagged in them."""
+    clean, flags = dict(entry), set[str]()
+    for name in LIMITS.keys() & entry.keys():
+        result = screen_text(entry[name], max_len=LIMITS[name])
+        clean[name] = result.text
+        flags.update(result.flags)
+    return clean, sorted(flags)
+
+
+def screen_inputs(raw: dict[str, Any], day: str, tz: str) -> BriefingInputs:
+    flagged: dict[str, list[str]] = {}
+    cleaned: dict[str, list[dict[str, Any]]] = {"tasks": [], "events": []}
+    for group, kind in (("tasks", "task"), ("events", "event")):
+        for entry in raw[group]:
+            clean, flags = _screened(entry)
+            cleaned[group].append(clean)
+            if flags:
+                flagged[f"{kind}:{entry['id']}"] = flags
+    return BriefingInputs.model_validate({"date": day, "tz": tz, "flags": flagged, **cleaned})
+
+
+def build_graph(deps: GraphDeps) -> StateGraph[BriefingState]:
+    @asynccontextmanager
+    async def step(state: BriefingState, name: str) -> AsyncIterator[tuple[Span, StepResult]]:
+        result = StepResult()
+        run_id = uuid.UUID(state["run_id"])
+        async with traced_step(deps.runs, run_id, name, tracer=deps.tracer, result=result) as span:
+            yield span, result
+
+    async def ask(
+        state: BriefingState,
+        role: AgentRole,
+        messages: tuple[str, str],
+        schema: dict[str, Any],
+        span: Span,
+        result: StepResult,
+    ) -> LlmReply:
+        """One agent call, counted against the run's limits."""
+        system, user = messages
+        result.detail["agent"] = role
+        set_attrs(span, llm_role=role)
+        reply = await limited_call(
+            deps.runs,
+            uuid.UUID(state["run_id"]),
+            deps.limits,
+            lambda: deps.agents[role].complete(system=system, user=user, json_schema=schema),
+        )
+        usage = reply.usage
+        result.detail.update(
+            model=reply.model,
+            attempts=reply.attempts,
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cost_usd=float(usage.cost_usd or Decimal(0)),
+        )
+        set_attrs(
+            span,
+            llm_model=reply.model,
+            llm_attempts=reply.attempts,
+            llm_input_tokens=usage.input_tokens,
+            llm_output_tokens=usage.output_tokens,
+            llm_cost_usd=usage.cost_usd,
+        )
+        return reply
+
+    async def load_inputs(state: BriefingState) -> BriefingState:
+        async with step(state, "load_inputs") as (span, result):
+            tasks = await deps.load_tasks()
+            events: list[CalendarEvent] = []
+            degraded: list[str] = []
+            try:
+                events = await deps.calendar.events_for_day(
+                    date.fromisoformat(state["run_date"]), ZoneInfo(state["tz"])
+                )
+            except (CalendarScopeError, CalendarAuthError):
+                raise  # will not fix itself: fail the run
+            except CalendarError:
+                degraded = ["calendar"]
+                result.detail["calendar"] = "unavailable"
+            # Written even when False, so a resumed run clears what an earlier try left.
+            await deps.runs.mark_degraded(uuid.UUID(state["run_id"]), bool(degraded))
+            set_attrs(span, items_count=len(tasks) + len(events), degraded_count=len(degraded))
+            result.detail.update(tasks=len(tasks), events=len(events))
+            raw = {
+                "tasks": [t.model_dump(mode="json") for t in tasks],
+                "events": [_event_data(e) for e in events],
+            }
+            return {"raw": raw, "degraded": degraded}
+
+    async def screen(state: BriefingState) -> BriefingState:
+        async with step(state, "screen") as (span, result):
+            inputs = screen_inputs(state["raw"], state["run_date"], state["tz"])
+            set_attrs(span, flags_count=len(inputs.flags))
+            result.detail["flagged"] = len(inputs.flags)
+            return {"inputs": inputs.model_dump(mode="json")}
+
+    async def plan(state: BriefingState) -> BriefingState:
+        async with step(state, "plan") as (span, result):
+            attempt = state["attempts"] + 1
+            result.detail["attempt"] = attempt
+            messages = planner_messages(
+                BriefingInputs.model_validate(state["inputs"]),
+                degraded=state["degraded"],
+                previous_reply=state.get("reply", ""),
+                problems=state["problems"],
+            )
+            reply = await ask(state, "planner", messages, BRIEFING_JSON_SCHEMA, span, result)
+            return {"reply": reply.text, "attempts": attempt}
+
+    async def validate(state: BriefingState) -> BriefingState:
+        async with step(state, "validate") as (span, result):
+            parsed = parse_reply(state["reply"])
+            if isinstance(parsed, str):
+                draft, problems = None, [parsed]
+            else:
+                draft = parsed.model_dump(mode="json")
+                problems = find_problems(parsed, BriefingInputs.model_validate(state["inputs"]))
+            set_attrs(span, problems_count=len(problems))
+            result.detail["problems"] = ",".join(problems)
+            return {"draft": draft, "problems": problems}
+
+    async def persist(state: BriefingState) -> BriefingState:
+        async with step(state, "persist") as (span, result):
+            briefing = Briefing.model_validate(state["draft"])
+            inputs = BriefingInputs.model_validate(state["inputs"])
+            await deps.store.save(uuid.UUID(state["run_id"]), briefing, inputs)
+            set_attrs(span, items_count=len(briefing.items))
+            result.detail.update(items=len(briefing.items), blocks=len(briefing.blocks))
+            return {"outcome": "saved"}
+
+    async def fail(state: BriefingState) -> BriefingState:
+        async with step(state, "fail"):
+            return {"outcome": "failed", "error_code": "validation_failed"}
+
+    def after_validate(state: BriefingState) -> str:
+        if not state["problems"]:
+            return "persist"
+        return "plan" if state["attempts"] < MAX_ATTEMPTS else "fail"
+
+    builder = StateGraph(BriefingState)
+    for node in (load_inputs, screen, plan, validate, persist, fail):
+        builder.add_node(node.__name__, node)
+    builder.add_edge(START, "load_inputs")
+    builder.add_edge("load_inputs", "screen")
+    builder.add_edge("screen", "plan")
+    builder.add_edge("plan", "validate")
+    builder.add_conditional_edges("validate", after_validate, ["persist", "plan", "fail"])
+    builder.add_edge("persist", END)
+    builder.add_edge("fail", END)
+    return builder

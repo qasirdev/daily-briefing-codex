@@ -6,6 +6,7 @@ Postgres models, sessions and migrations. Spec: `specs/003-app-foundation.md`.
 ## Owns
 - `models.py`: `Task`, `Run`, `RunStep`, `Briefing`, `BriefingItem`, `FocusBlock`.
 - `session.py`: `make_engine`, `make_sessionmaker`, `libpq_url`, `DB_CONNECTION_ERRORS`.
+- `text.py`: `Storable`, which refuses text Postgres cannot hold.
 - `migrations/` (Alembic, configured in `/alembic.ini`), `/docker-compose.yml`, `/scripts/dev_db.sh`.
 
 ## Contracts

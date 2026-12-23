@@ -1,0 +1,66 @@
+"""Saved briefings in Postgres (spec 005, check 1)."""
+
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from backend.app.features.briefing.store import SourceView, SqlBriefingStore
+from backend.app.features.briefing.tests.fakes import DAY, FOCUS, REPORT, STANDUP, briefing, inputs
+from backend.app.features.runs.repo import RunStore
+
+pytestmark = pytest.mark.db
+Sessions = async_sessionmaker[AsyncSession]
+
+
+async def _new_run(sessions: Sessions) -> uuid.UUID:
+    return await RunStore(sessions).create_run(DAY, "v")
+
+
+async def test_briefing_is_read_back_as_saved(db_sessionmaker: Sessions) -> None:
+    store, run_id = SqlBriefingStore(db_sessionmaker), await _new_run(db_sessionmaker)
+    late = {**FOCUS, "start": "15:00", "end": "16:00"}
+    await store.save(run_id, briefing(blocks=[late, FOCUS]), inputs())
+    view = await store.for_date(DAY)
+    assert view is not None
+    assert (view.run_id, view.status, view.degraded) == (run_id, "published", False)
+    assert [(i.text, i.label, i.sources) for i in view.items] == [
+        (
+            "Standup at 09:30",
+            "observed",
+            [SourceView("event", "e1", "Standup", STANDUP.start, STANDUP.end)],
+        ),
+        ("Finish the report", "suggested", [SourceView("task", "t1", "Write report")]),
+    ]
+    assert view.blocks[0].task.title == "Write report"
+    assert [b.starts_at for b in view.blocks] == [  # in order of time
+        datetime(2026, 12, 14, 10, 0, tzinfo=UTC),
+        datetime(2026, 12, 14, 15, 0, tzinfo=UTC),
+    ]
+
+
+async def test_same_run_saves_once_and_a_later_run_replaces(db_sessionmaker: Sessions) -> None:
+    store, first = SqlBriefingStore(db_sessionmaker), await _new_run(db_sessionmaker)
+    await store.save(first, briefing(), inputs())
+    await store.save(first, briefing(items=[], blocks=[]), inputs())
+    view = await store.for_date(DAY)
+    assert view is not None and len(view.items) == 2
+
+    second = await _new_run(db_sessionmaker)
+    await store.save(second, briefing(items=[REPORT], blocks=[]), inputs(), "needs_review")
+    view = await store.for_date(DAY)
+    assert view is not None
+    assert (view.run_id, view.status) == (second, "needs_review")
+    assert (len(view.items), view.blocks) == (1, [])
+
+
+async def test_latest_is_the_newest_published(db_sessionmaker: Sessions) -> None:
+    store = SqlBriefingStore(db_sessionmaker)
+    assert await store.latest() is None
+    for days, status in ((0, "published"), (1, "published"), (2, "needs_review")):
+        day = (DAY + timedelta(days=days)).isoformat()
+        run_id = await _new_run(db_sessionmaker)
+        await store.save(run_id, briefing(date=day), inputs(), status)  # type: ignore[arg-type]
+    view = await store.latest()
+    assert view is not None and view.briefing_date == DAY + timedelta(days=1)

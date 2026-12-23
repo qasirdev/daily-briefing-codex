@@ -25,7 +25,7 @@ _EXTRA_NEWLINES_RE = re.compile(r"\n{3,}")
 # Needed for Persian text and emoji sequences; not used to hide instructions.
 _KEPT_FORMAT_CHARS = "\u200c\u200d"
 # Drawn as nothing or as a gap. They stay in the text, but cannot split up a trigger.
-_INVISIBLE_RE = re.compile("[\u034f\u115f\u1160\u200c\u200d\u2800\u3164\ufe00-\ufe0f]")
+_INVISIBLE_RE = re.compile("[\u034f\u115f\u1160\u180b-\u180d\u200c\u200d\u2800\u3164\ufe00-\ufe0f]")
 _ANGLE_BRACKETS = str.maketrans({"<": "‹", "\uff1c": "‹", "\ufe64": "‹"})
 
 
@@ -38,8 +38,8 @@ class Screened:
 def _is_hidden_control(char: str) -> bool:
     if char in "\n\t" + _KEPT_FORMAT_CHARS:
         return False
-    # The last range can carry a hidden message, one letter in each character.
-    return unicodedata.category(char) in {"Cc", "Cf"} or 0xE0100 <= ord(char) <= 0xE01EF
+    # `Cs` is half a character. The last range can hide a message, one letter in each.
+    return unicodedata.category(char) in {"Cc", "Cf", "Cs"} or 0xE0100 <= ord(char) <= 0xE01EF
 
 
 def _looks_like_instructions(raw: str) -> bool:

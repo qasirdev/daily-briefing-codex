@@ -11,7 +11,7 @@ from pydantic import SecretStr
 
 from backend.app.features.config.settings import Settings
 from backend.app.features.llm import client as client_module
-from backend.app.features.llm.client import LlmError, OpenRouterClient, client_for
+from backend.app.features.llm.client import LlmError, LlmUsage, OpenRouterClient, client_for
 from backend.app.features.llm.fake import FakeLlm
 
 CHAIN = ["openai/gpt-oss-120b", "openai/gpt-4o-mini"]
@@ -204,6 +204,19 @@ async def test_a_reply_cut_off_by_the_token_limit_is_an_error() -> None:
         await _client(cut_off, max_retries=2).complete(system="s", user="u")
     assert info.value.attempts == 1
     assert "hello" not in str(info.value)
+
+
+@pytest.mark.parametrize("change", [{"finish_reason": "length"}, {"message": {"content": ""}}])
+async def test_an_unusable_reply_still_reports_its_cost(change: dict[str, Any]) -> None:
+    def unusable(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(_ok().content)
+        body["choices"][0].update(change)
+        return httpx2.Response(200, json=body)
+
+    with pytest.raises(LlmError) as info:
+        await _client(unusable).complete(system="s", user="u")
+    assert info.value.usage == LlmUsage(10, 5, Decimal("0.00042"))
+    assert info.value.model == "openai/gpt-oss-120b"
 
 
 async def test_non_retryable_error_not_retried() -> None:

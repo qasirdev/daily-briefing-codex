@@ -1,0 +1,216 @@
+"""Command line: `uv run python -m backend.app.cli <command>`.
+
+Prints ids, codes, counts, costs and times only, never task or event text.
+"""
+
+import argparse
+import asyncio
+import logging
+import sys
+import uuid
+from collections.abc import AsyncIterator, Sequence
+from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import UTC, date, datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from backend.app.features.briefing.graph import GraphDeps
+from backend.app.features.briefing.service import (
+    NOTHING_SAVED,
+    RunResult,
+    postgres_checkpointer,
+    resume_run,
+    start_run,
+)
+from backend.app.features.briefing.sources import open_tasks
+from backend.app.features.briefing.store import SqlBriefingStore
+from backend.app.features.calendar.fixture import load_fixture
+from backend.app.features.calendar.source import CalendarSource
+from backend.app.features.config.settings import AGENT_ROLES, Settings, load_settings
+from backend.app.features.db.session import (
+    DB_CONNECTION_ERRORS,
+    make_engine,
+    make_sessionmaker,
+    with_connect_timeout,
+)
+from backend.app.features.llm.check import check_models
+from backend.app.features.llm.client import client_for, client_for_model
+from backend.app.features.runs.limits import RunLimits
+from backend.app.features.runs.repo import RunStore
+from backend.app.features.runs.tracing import disable_third_party_tracing
+from backend.app.features.schedule.schedule import next_run_at
+
+ROOT = Path(__file__).resolve().parents[2]
+RUN_LOCK_KEY = 0x6461696C79636478  # any fixed number; every run takes the same lock
+GOOGLE_SECRETS = ("google_client_id", "google_client_secret", "google_refresh_token")
+Sessions = async_sessionmaker[AsyncSession]
+
+
+def run_secrets(settings: Settings) -> list[str]:
+    """The only secrets a run looks up."""
+    google = GOOGLE_SECRETS if settings.calendar_source == "google" else ()
+    return ["database_url", "openrouter_api_key", *google]
+
+
+@asynccontextmanager
+async def run_lock(database_url: str) -> AsyncIterator[bool]:
+    """Yields False when another run holds the lock. Postgres frees it if this process dies."""
+    engine = create_async_engine(with_connect_timeout(database_url), poolclass=NullPool)
+    try:
+        async with engine.connect() as conn:
+            await conn.execution_options(isolation_level="AUTOCOMMIT")
+            query = text("SELECT pg_try_advisory_lock(:key)")
+            yield bool(await conn.scalar(query, {"key": RUN_LOCK_KEY}))
+    finally:
+        await engine.dispose()
+
+
+async def _calendar(settings: Settings, stack: AsyncExitStack) -> CalendarSource:
+    if settings.calendar_source == "fixture":
+        return load_fixture(settings.calendar_fixture_path)
+    client_id, secret, token = (getattr(settings, name) for name in GOOGLE_SECRETS)
+    if client_id is None or secret is None or token is None:
+        raise SystemExit("run refused: CALENDAR_SOURCE=google needs the three GOOGLE_* settings")
+    from backend.app.features.calendar.google import GoogleCalendarSource
+
+    source = GoogleCalendarSource(client_id, secret, token, settings.calendar_id)
+    return await stack.enter_async_context(source)
+
+
+def _graph_deps(settings: Settings, sessions: Sessions, calendar: CalendarSource) -> GraphDeps:
+    return GraphDeps(
+        load_tasks=lambda: open_tasks(sessions),
+        calendar=calendar,
+        agents={"planner": client_for(settings, "planner")},
+        store=SqlBriefingStore(sessions),
+        runs=RunStore(sessions),
+        limits=RunLimits.from_settings(settings),
+    )
+
+
+async def _unfinished(runs: RunStore, day: date) -> uuid.UUID | None:
+    """Today's run to carry on with: one that was interrupted or ran out of time."""
+    run = await runs.find_run_for_day(day)
+    if run is not None and (
+        run.status == "in_progress" or run.error_code in {"run_timeout", "interrupted"}
+    ):
+        return run.id
+    return None
+
+
+async def _run(settings: Settings, day: date, resume: uuid.UUID | None, force: bool) -> int:
+    engine = make_engine(settings.database_url)
+    sessions = make_sessionmaker(engine)
+    runs = RunStore(sessions)
+    try:
+        async with AsyncExitStack() as stack:
+            if not await stack.enter_async_context(run_lock(settings.database_url)):
+                print("another run is in progress")
+                return 0
+            if resume is None and not force:
+                if await runs.has_succeeded_run(day):
+                    print("already done")
+                    return 0
+                resume = await _unfinished(runs, day)
+                automatic = resume is not None
+            else:
+                automatic = False
+            deps = _graph_deps(settings, sessions, await _calendar(settings, stack))
+            saver = await stack.enter_async_context(postgres_checkpointer(settings.database_url))
+            result: RunResult | None = None
+            if resume is not None:
+                print(f"resuming: {resume}")
+                result = await resume_run(deps, saver, resume)
+            if result is None or (automatic and result.error_code == NOTHING_SAVED):
+                result = await start_run(deps, saver, day, settings.briefing_tz)
+            record = await runs.get_run(result.run_id)
+    finally:
+        await engine.dispose()
+    _report(result)
+    print(f"cost: ${record.cost_usd if record else 0}")
+    print(f"next run: {next_run_at(datetime.now(UTC), settings.briefing_tz, settings.briefing_at)}")
+    return 0 if result.status == "succeeded" else 1
+
+
+def _report(result: RunResult) -> None:
+    print(f"run: {result.run_id}\nstatus: {result.status}")
+    print(f"items: {result.items}\nfocus blocks: {result.blocks}")
+    if result.error_code:
+        print(f"error: {result.error_code}")
+    if result.problems:
+        print(f"problems: {', '.join(result.problems)}")
+    if result.degraded:
+        print(f"could not read: {', '.join(result.degraded)}")
+
+
+def _migrate() -> None:
+    config = Config(str(ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(ROOT / "backend/app/features/db/migrations"))
+    command.upgrade(config, "head")
+
+
+async def _check_models(settings: Settings) -> int:
+    models = [m for role in AGENT_ROLES for m in settings.models_for(role)]
+    unique = list(dict.fromkeys([*models, settings.llm_judge_model]))
+    checks = await check_models({m: client_for_model(settings, m) for m in unique})
+    for c in checks:
+        tokens = f"{c.input_tokens} in, {c.output_tokens} out"
+        print(f"{c.model}: {c.result} ({tokens}, ${c.cost_usd})")
+    return 0 if all(c.result == "ok" for c in checks) else 1
+
+
+def _google_auth() -> int:
+    from backend.app.features.calendar.auth_cli import run_google_auth
+
+    settings = load_settings(resolve=GOOGLE_SECRETS[:2])
+    if settings.google_client_id is None or settings.google_client_secret is None:
+        print("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are required", file=sys.stderr)
+        return 1
+    run_google_auth(settings.google_client_id, settings.google_client_secret.get_secret_value())
+    return 0
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="backend.app.cli")
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="produce today's briefing, once")
+    run.add_argument("--date", type=date.fromisoformat, help="YYYY-MM-DD, default today")
+    how = run.add_mutually_exclusive_group()
+    how.add_argument("--resume", type=uuid.UUID, metavar="RUN_ID")
+    how.add_argument("--force", action="store_true", help="start again even if one succeeded")
+    commands.add_parser("migrate", help="create or update the database tables")
+    commands.add_parser("check-models", help="one small paid call to each configured model")
+    commands.add_parser("google-auth", help="one-off Google Calendar consent")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    disable_third_party_tracing()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
+    for name in ("httpx", "httpx2", "httpcore"):  # their INFO lines hold URLs with calendar ids
+        logging.getLogger(name).setLevel(logging.WARNING)
+    args = _parser().parse_args(argv)
+    if args.command == "google-auth":
+        return _google_auth()
+    try:
+        if args.command == "migrate":
+            _migrate()
+            return 0
+        if args.command == "check-models":
+            return asyncio.run(_check_models(load_settings(resolve=["openrouter_api_key"])))
+        settings = load_settings(resolve=run_secrets)
+        day = args.date or datetime.now(ZoneInfo(settings.briefing_tz)).date()
+        return asyncio.run(_run(settings, day, args.resume, args.force))
+    except DB_CONNECTION_ERRORS:
+        print("error: database_unavailable", file=sys.stderr)  # the driver's text names the host
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

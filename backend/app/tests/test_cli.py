@@ -1,0 +1,227 @@
+"""The command line, with a real Postgres and a scripted planner (spec 005, checks 4, 8 to 10)."""
+
+import os
+import signal
+import subprocess
+import sys
+import textwrap
+from collections.abc import Callable
+from decimal import Decimal
+from typing import Any
+
+import psycopg
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from backend.app import cli
+from backend.app.features.config.settings import Settings
+from backend.app.features.db.session import libpq_url
+from backend.app.features.llm.client import LlmError
+from backend.app.features.llm.fake import FakeLlm
+
+EMPTY = '{"date": "2026-12-14", "items": [], "blocks": []}'
+RUN = ["run", "--date", "2026-12-14"]
+Out = pytest.CaptureFixture[str]
+
+
+def field(out: str, name: str) -> str:
+    return next(line for line in out.splitlines() if line.startswith(f"{name}: ")).split(": ")[1]
+
+
+@pytest.fixture
+def planner(
+    db_url: str,
+    db_sessionmaker: async_sessionmaker[AsyncSession],  # clears the tables afterwards
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[..., FakeLlm]:
+    """Runs use the test database, no calendar events, and the replies given here."""
+
+    def script(*replies: str | Exception, **settings: Any) -> FakeLlm:
+        fake = FakeLlm(replies)
+        chosen = Settings(database_url=db_url, **settings)
+        monkeypatch.setattr(cli, "load_settings", lambda **_: chosen)
+        monkeypatch.setattr(cli, "client_for", lambda *_: fake)
+        return fake
+
+    return script
+
+
+@pytest.mark.db
+def test_second_run_is_a_no_op_unless_forced(planner: Callable[..., FakeLlm], capsys: Out) -> None:
+    llm = planner(EMPTY, EMPTY)
+    assert cli.main(RUN) == 0
+    out = capsys.readouterr().out
+    assert (field(out, "status"), field(out, "cost")) == ("succeeded", "$0.001000")
+    assert "next run: " in out
+    assert cli.main(RUN) == 0
+    assert capsys.readouterr().out == "already done\n"
+    assert len(llm.calls) == 1
+    assert cli.main([*RUN, "--force"]) == 0
+    assert len(llm.calls) == 2
+
+
+@pytest.mark.db
+def test_failed_run_exits_1_and_can_be_resumed_by_id(
+    planner: Callable[..., FakeLlm], capsys: Out
+) -> None:
+    planner(LlmError("APIStatusError (HTTP 500)"), EMPTY)
+    assert cli.main(RUN) == 1
+    out = capsys.readouterr().out
+    assert field(out, "error") == "LlmError"
+    assert cli.main([*RUN, "--resume", field(out, "run")]) == 0
+    assert field(capsys.readouterr().out, "run") == field(out, "run")
+
+
+@pytest.mark.db
+def test_spent_budget_starts_a_new_run_next_time(
+    planner: Callable[..., FakeLlm], capsys: Out
+) -> None:
+    planner("no", EMPTY, run_max_llm_calls=1)
+    assert cli.main(RUN) == 1
+    first = capsys.readouterr().out
+    assert field(first, "error") == "budget_calls"
+    assert cli.main(RUN) == 0
+    assert field(capsys.readouterr().out, "run") != field(first, "run")
+
+
+@pytest.mark.db
+def test_two_runs_cannot_start_at_once(
+    planner: Callable[..., FakeLlm], db_url: str, capsys: Out
+) -> None:
+    llm = planner(EMPTY)
+    with psycopg.connect(libpq_url(db_url), autocommit=True) as other:
+        other.execute("SELECT pg_advisory_lock(%s)", (cli.RUN_LOCK_KEY,))
+        assert cli.main(RUN) == 0
+    assert capsys.readouterr().out == "another run is in progress\n"
+    assert llm.calls == []
+    assert cli.main(RUN) == 0  # the lock went with the connection
+
+
+def stop_while_waiting(db_url: str, how: signal.Signals) -> None:
+    """Start a real process and stop it while it waits for the model."""
+    script = """
+        import asyncio
+        import signal
+        from backend.app import cli
+        from backend.app.features.config.settings import Settings
+
+        # A process started by a background job is told to ignore Ctrl-C.
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+
+        class Waiting:
+            async def complete(self, **_):
+                print("waiting", flush=True)
+                await asyncio.Event().wait()
+
+        cli.load_settings = lambda **_: Settings(database_url=__import__("sys").argv[1])
+        cli.client_for = lambda *_: Waiting()
+        cli.main(["run", "--date", "2026-12-14"])
+    """
+    argv = [sys.executable, "-c", textwrap.dedent(script), db_url]
+    with subprocess.Popen(  # noqa: S603
+        argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+    ) as process:
+        assert process.stdout is not None
+        assert process.stdout.readline() == "waiting\n"
+        os.kill(process.pid, how)
+
+
+@pytest.mark.db
+def test_run_stopped_with_ctrl_c_is_carried_on(
+    planner: Callable[..., FakeLlm], db_url: str, capsys: Out
+) -> None:
+    stop_while_waiting(db_url, signal.SIGINT)
+    with psycopg.connect(libpq_url(db_url)) as conn:
+        runs = conn.execute("SELECT status, error_code FROM runs").fetchall()
+    assert runs == [("failed", "interrupted")]
+    planner(EMPTY)
+    assert cli.main(RUN) == 0
+    out = capsys.readouterr().out
+    assert field(out, "resuming") == field(out, "run")
+
+
+@pytest.mark.db
+def test_killed_run_resumes(planner: Callable[..., FakeLlm], db_url: str, capsys: Out) -> None:
+    stop_while_waiting(db_url, signal.SIGKILL)
+    planner(EMPTY)
+    assert cli.main(RUN) == 0
+    out = capsys.readouterr().out
+    assert field(out, "resuming") == field(out, "run")
+    with psycopg.connect(libpq_url(db_url)) as conn:
+        steps = conn.execute("SELECT name, status FROM run_steps ORDER BY id").fetchall()
+        assert conn.execute("SELECT llm_calls FROM runs").fetchall() == [(2,)]
+    assert steps == [
+        ("load_inputs", "ok"),
+        ("screen", "ok"),
+        ("plan", "unknown"),
+        ("plan", "ok"),
+        ("validate", "ok"),
+        ("persist", "ok"),
+    ]
+
+
+@pytest.mark.db
+def test_run_that_died_before_its_first_checkpoint_is_replaced(
+    planner: Callable[..., FakeLlm], db_url: str, capsys: Out
+) -> None:
+    planner(EMPTY)
+    with psycopg.connect(libpq_url(db_url), autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runs (id, run_date, status)"
+            " VALUES (gen_random_uuid(), '2026-12-14', 'in_progress')"
+        )
+    assert cli.main(RUN) == 0
+    assert field(capsys.readouterr().out, "status") == "succeeded"
+
+
+def test_unreachable_database_gives_a_code_only(
+    monkeypatch: pytest.MonkeyPatch, capsys: Out
+) -> None:
+    settings = Settings(database_url="postgresql+psycopg://me:pw@127.0.0.1:1/private")
+    monkeypatch.setattr(cli, "load_settings", lambda **_: settings)
+    assert cli.main(RUN) == 1
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == ("", "error: database_unavailable\n")
+
+
+def test_a_run_looks_up_only_the_secrets_it_uses() -> None:
+    assert cli.run_secrets(Settings()) == ["database_url", "openrouter_api_key"]
+    assert set(cli.run_secrets(Settings(calendar_source="google"))) == {
+        "database_url",
+        "openrouter_api_key",
+        "google_client_id",
+        "google_client_secret",
+        "google_refresh_token",
+    }
+
+
+def test_check_models_asks_each_configured_model_once(
+    monkeypatch: pytest.MonkeyPatch, capsys: Out
+) -> None:
+    asked: list[str] = []
+
+    def client(_: Settings, model: str) -> FakeLlm:
+        asked.append(model)
+        return FakeLlm(['{"answer": 42}' if "judge" not in model else "no"], cost=Decimal("0.01"))
+
+    settings = Settings(
+        llm_planner_models=["a", "b"],
+        llm_verifier_models=["b"],
+        llm_critic_models=["c"],
+        llm_adversary_models=["a"],
+        llm_judge_model="judge",
+    )
+    monkeypatch.setattr(cli, "load_settings", lambda **_: settings)
+    monkeypatch.setattr(cli, "client_for_model", client)
+    assert cli.main(["check-models"]) == 1
+    assert asked == ["a", "b", "c", "judge"]
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "a: ok (0 in, 0 out, $0.01)"
+    assert out[-1] == "judge: invalid_reply (0 in, 0 out, $0.01)"
+
+
+def test_langsmith_is_switched_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    monkeypatch.setattr(cli, "_migrate", lambda: None)
+    assert cli.main(["migrate"]) == 0
+    assert os.environ["LANGSMITH_TRACING"] == "false"
