@@ -64,7 +64,7 @@ export async function read<T>(path: string, schema: ZodType<T>): Promise<T> {
 }
 
 export async function send(
-  method: "POST" | "PATCH" | "DELETE",
+  method: "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
 ): Promise<void> {

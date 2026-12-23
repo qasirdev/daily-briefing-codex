@@ -1,4 +1,4 @@
-"""The day's briefing for the dashboard (specs 006 and 009)."""
+"""The day's briefing for the dashboard (specs 006, 009 and 014)."""
 
 import uuid
 from datetime import UTC, date, datetime
@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
+from backend.app.features.briefing.schema import MAX_ITEMS
 from backend.app.features.briefing.store import BriefingView, SqlBriefingStore
 from backend.app.features.config.settings import Settings
 from backend.app.features.runs.repo import RunStore, RunSummary
@@ -27,6 +28,10 @@ class DayView(BaseModel):
 
 class ReviewIn(BaseModel):
     decision: Literal["publish", "discard"]
+
+
+class FeedbackIn(BaseModel):
+    useful: bool | None  # required, so that taking an answer back is always deliberate
 
 
 @router.get("")
@@ -54,4 +59,14 @@ async def review(request: Request, run_id: uuid.UUID, data: ReviewIn) -> Respons
         raise HTTPException(404)
     if result == "already_decided":
         raise HTTPException(409, result)
+    return Response(status_code=204)
+
+
+@router.put("/{run_id}/items/{position}/feedback", status_code=204, dependencies=changes)
+async def rate(request: Request, run_id: uuid.UUID, position: int, data: FeedbackIn) -> Response:
+    store = SqlBriefingStore(request.app.state.sessions)
+    # A number the database cannot hold is just as unknown as any other.
+    known = position in range(MAX_ITEMS) and await store.rate(run_id, position, data.useful)
+    if not known:
+        raise HTTPException(404)
     return Response(status_code=204)

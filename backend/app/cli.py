@@ -10,7 +10,7 @@ import sys
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -54,6 +54,7 @@ from backend.app.features.web.app import SERVE_SECRETS, create_app
 
 ROOT = Path(__file__).resolve().parents[2]
 RUN_LOCK_KEY = 0x6461696C79636478  # any fixed number; every run takes the same lock
+FEEDBACK_WINDOW = timedelta(days=30)
 GOOGLE_SECRETS = ("google_client_id", "google_client_secret", "google_refresh_token")
 Sessions = async_sessionmaker[AsyncSession]
 
@@ -205,6 +206,20 @@ async def _eval(
     return 0 if result.passed else 1
 
 
+async def _feedback(settings: Settings) -> int:
+    since = datetime.now(ZoneInfo(settings.briefing_tz)).date() - FEEDBACK_WINDOW
+    engine = make_engine(settings.database_url)
+    try:
+        counts = await SqlBriefingStore(make_sessionmaker(engine)).usefulness(since)
+    finally:
+        await engine.dispose()
+    for label, (useful, not_useful, unanswered) in counts.items():
+        print(f"{label}: {useful} useful, {not_useful} not useful, {unanswered} unanswered")
+    if not counts:
+        print("no published items in the last 30 days")
+    return 0
+
+
 def _serve(settings: Settings, port: int) -> None:
     engine = make_engine(settings.database_url)
     app = create_app(settings, make_sessionmaker(engine))
@@ -238,6 +253,7 @@ def _parser() -> argparse.ArgumentParser:
     evals.add_argument("--case", action="append", default=[], metavar="ID", help="only this one")
     evals.add_argument("--max-cost", type=Decimal, default=MAX_COST_USD, metavar="USD")
     evals.add_argument("--report", type=Path, metavar="PATH", help="also write JSON here")
+    commands.add_parser("feedback", help="how many items were useful in the last 30 days")
     commands.add_parser("google-auth", help="one-off Google Calendar consent")
     return parser
 
@@ -259,6 +275,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "eval":
             settings = load_settings(resolve=["openrouter_api_key"])
             return asyncio.run(_eval(settings, args.case, args.max_cost, args.report))
+        if args.command == "feedback":
+            return asyncio.run(_feedback(load_settings(resolve=["database_url"])))
         if args.command == "serve":
             _serve(load_settings(resolve=SERVE_SECRETS), args.port)
             return 0

@@ -18,6 +18,7 @@ const item = z.object({
   label: z.enum(["observed", "suggested"]),
   priority: z.number(),
   sources: z.array(source),
+  useful: z.boolean().nullable(),
 });
 
 const block = z.object({

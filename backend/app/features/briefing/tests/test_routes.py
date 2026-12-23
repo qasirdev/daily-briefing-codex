@@ -30,6 +30,7 @@ async def test_a_day_with_a_briefing(db_sessionmaker: Sessions) -> None:
         "text": "Standup at 09:30",
         "label": "observed",
         "priority": 1,
+        "useful": None,
         "sources": [
             {
                 "kind": "event",
@@ -78,3 +79,27 @@ async def test_the_owner_decides_about_a_held_briefing(db_sessionmaker: Sessions
         assert shown()["status"] == "published"
         unknown = f"/api/briefing/{uuid.uuid4()}/review"
         assert client.post(unknown, json={"decision": "publish"}).status_code == 404
+
+
+async def test_the_owner_says_whether_an_item_was_useful(db_sessionmaker: Sessions) -> None:
+    """Spec 014, checks 1 and 2."""
+    store, runs = SqlBriefingStore(db_sessionmaker), RunStore(db_sessionmaker)
+    run_id = await runs.create_run(DAY, "v")
+    await store.save(run_id, briefing(), inputs())
+    url = f"/api/briefing/{run_id}/items/0/feedback"
+    with browser(web_app(db_sessionmaker)) as client:
+        for answer in (True, False, None, True):
+            assert client.put(url, json={"useful": answer}).status_code == 204
+            view = client.get("/api/briefing", params={"day": DAY.isoformat()}).json()
+            assert [item["useful"] for item in view["briefing"]["items"]] == [answer, None]
+        assert await store.usefulness(DAY) == {"observed": (1, 0, 0), "suggested": (0, 0, 1)}
+        assert await store.usefulness(DAY + timedelta(days=1)) == {}
+        assert client.put(url, json={}).status_code == 422
+        none_there = [url.replace("/0/", f"/{n}/") for n in (7, -1, 2**31, -(2**63))]
+        for wrong in (*none_there, url.replace(str(run_id), str(uuid.uuid4()))):
+            assert client.put(wrong, json={"useful": True}).status_code == 404
+        later = await runs.create_run(DAY, "v")
+        await store.save(later, briefing(), inputs(), "needs_review")
+        for run in (run_id, later):
+            held = f"/api/briefing/{run}/items/0/feedback"
+            assert client.put(held, json={"useful": True}).status_code == 404
