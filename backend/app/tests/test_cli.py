@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app import cli
@@ -23,6 +24,7 @@ from backend.app.features.briefing.store import SqlBriefingStore
 from backend.app.features.briefing.tests.fakes import TZ, briefing, inputs
 from backend.app.features.config.settings import Settings
 from backend.app.features.db.session import libpq_url, make_engine, make_sessionmaker
+from backend.app.features.delivery.channels import DeliveryError
 from backend.app.features.evals.cases import GOLDEN
 from backend.app.features.llm.client import LlmError
 from backend.app.features.llm.fake import FakeLlm
@@ -199,6 +201,42 @@ def test_unreachable_database_gives_a_code_only(
     assert cli.main(RUN) == 1
     captured = capsys.readouterr()
     assert (captured.out, captured.err) == ("", "error: database_unavailable\n")
+
+
+def test_delivery_looks_up_only_its_own_secret() -> None:
+    """Spec 016, check 1."""
+    slack = Settings(delivery_channels=["slack"], slack_webhook_url=SecretStr("keychain:x"))
+    assert "slack_webhook_url" in cli.run_secrets(slack)
+    assert "smtp_password" not in cli.run_secrets(slack)
+    assert not {"slack_webhook_url", "smtp_password"} & set(cli.run_secrets(Settings()))
+
+
+@pytest.mark.db
+def test_a_run_delivers_and_survives_a_failure(
+    planner: Callable[..., FakeLlm], monkeypatch: pytest.MonkeyPatch, capsys: Out
+) -> None:
+    """Spec 016, check 5."""
+
+    class Broken:
+        name = "slack"
+
+        async def send(self, payload: Any) -> None:
+            raise DeliveryError("slack_http_404", handed_over=False, retriable=False)
+
+    planner(EMPTY)
+    monkeypatch.setattr(cli, "channels_from_settings", lambda _: [Broken()])
+    assert cli.main(RUN) == 0
+    assert field(capsys.readouterr().out, "delivery") == "slack failed (slack_http_404)"
+
+
+def test_incomplete_delivery_settings_stop_the_run_first(
+    planner: Callable[..., FakeLlm], db_url: str
+) -> None:
+    """Spec 016, check 7."""
+    llm = planner(EMPTY, delivery_channels=["slack"])
+    with pytest.raises(SystemExit, match="SLACK_WEBHOOK_URL"):
+        cli.main(RUN)
+    assert llm.calls == []
 
 
 def test_a_run_looks_up_only_the_secrets_it_uses() -> None:

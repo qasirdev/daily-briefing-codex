@@ -65,18 +65,35 @@ class Settings(BaseSettings):
     briefing_tz: str = "Europe/London"
     briefing_at: time = time(9, 0)
 
+    # Off unless a channel is listed (spec 016).
+    delivery_channels: Annotated[list[Literal["email", "slack"]], NoDecode] = []
+    smtp_host: str | None = None
+    smtp_port: Literal[465, 587] = 465
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    delivery_email_from: str | None = None
+    delivery_email_to: str | None = None
+    slack_webhook_url: SecretStr | None = None
+
     app_access_token: SecretStr | None = None
     session_secret: SecretStr | None = None
     allowed_hosts: Annotated[list[str], NoDecode] = ["127.0.0.1", "localhost"]
     # Other addresses that may change data, such as `next dev`; none by default.
     dev_origins: Annotated[list[str], NoDecode] = []
 
-    @field_validator(*MODEL_FIELDS, "allowed_hosts", "dev_origins", mode="before")
+    @field_validator(
+        *MODEL_FIELDS, "allowed_hosts", "dev_origins", "delivery_channels", mode="before"
+    )
     @classmethod
     def _split_csv(cls, value: Any) -> Any:
         if isinstance(value, str):
             value = [part.strip() for part in value.split(",") if part.strip()]
         return value
+
+    @field_validator("smtp_port", mode="before")
+    @classmethod
+    def _port_number(cls, value: Any) -> Any:
+        return int(value) if isinstance(value, str) and value.isdecimal() else value
 
     @field_validator(*MODEL_FIELDS)
     @classmethod

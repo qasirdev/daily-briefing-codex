@@ -313,6 +313,10 @@ class SqlBriefingStore:
     async def for_date(self, day: date) -> BriefingView | None:
         return await self._first(_query().where(BriefingRow.briefing_date == day))
 
+    async def for_run(self, run_id: uuid.UUID) -> BriefingView | None:
+        """None when the run wrote none, or a later run replaced it."""
+        return await self._first(_query().where(BriefingRow.run_id == run_id))
+
     async def latest(self) -> BriefingView | None:
         """The newest published briefing."""
         published = _query().where(BriefingRow.status == "published")

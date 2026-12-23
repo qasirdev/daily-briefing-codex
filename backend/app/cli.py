@@ -41,6 +41,8 @@ from backend.app.features.db.session import (
     make_sessionmaker,
     with_connect_timeout,
 )
+from backend.app.features.delivery.channels import channels_from_settings, delivery_secrets
+from backend.app.features.delivery.deliver import deliver
 from backend.app.features.evals.cases import GOLDEN, load_cases
 from backend.app.features.evals.runner import MAX_COST_USD, PASS_MARK, run_evals
 from backend.app.features.llm.check import check_models
@@ -61,7 +63,7 @@ Sessions = async_sessionmaker[AsyncSession]
 def run_secrets(settings: Settings) -> list[str]:
     """The only secrets a run looks up."""
     google = GOOGLE_SECRETS if settings.calendar_source == "google" else ()
-    return ["database_url", "openrouter_api_key", *google]
+    return ["database_url", "openrouter_api_key", *google, *delivery_secrets(settings)]
 
 
 @asynccontextmanager
@@ -112,6 +114,10 @@ async def _unfinished(runs: RunStore, day: date) -> uuid.UUID | None:
 
 
 async def _run(settings: Settings, day: date, resume: uuid.UUID | None, force: bool) -> int:
+    try:
+        channels = channels_from_settings(settings)
+    except ValueError as problem:  # names a setting, never its value
+        raise SystemExit(f"run refused: {problem}") from None
     engine = make_engine(settings.database_url)
     sessions = make_sessionmaker(engine)
     runs = RunStore(sessions)
@@ -137,9 +143,12 @@ async def _run(settings: Settings, day: date, resume: uuid.UUID | None, force: b
             if result is None or (automatic and result.error_code == NOTHING_SAVED):
                 result = await start_run(deps, saver, day, settings.briefing_tz)
             record = await runs.get_run(result.run_id)
+            sent = await deliver(sessions, result.run_id, channels, tz=settings.briefing_tz)
     finally:
         await engine.dispose()
     _report(result)
+    for one in sent:
+        print(f"delivery: {one.channel} {f'failed ({one.error})' if one.error else 'sent'}")
     print(f"cost: ${record.cost_usd if record else 0}")
     print(f"next run: {next_run_at(datetime.now(UTC), settings.briefing_tz, settings.briefing_at)}")
     return 0 if result.status == "succeeded" else 1

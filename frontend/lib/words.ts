@@ -125,6 +125,7 @@ const STEPS: Record<string, string> = {
   challenge: "Settle what the reviewers dispute",
   decide: "Publish, hold or rewrite",
   persist: "Save the briefing",
+  deliver: "Send it to you",
   fail: "Give up",
 };
 

@@ -79,6 +79,7 @@ class Run(Base):
     error_code: Mapped[str | None] = mapped_column(String)
     llm_calls: Mapped[int] = mapped_column(Integer, default=0, server_default=sql_text("0"))
     degraded: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sql_text("false"))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class RunStep(Base):
