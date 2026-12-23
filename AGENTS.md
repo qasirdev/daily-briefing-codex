@@ -12,11 +12,12 @@ briefing that will be built with it (LangGraph agents; not started yet).
 - `plugins/fde-harness-codex/hooks/`: the same hooks for repos that install the plugin
 - `plugins/fde-harness-codex/githooks/`: the git pre-commit secret scan
 - `scripts/`, `tests/`: repo tooling and its tests
-- `.github/workflows/ci.yml`: check, secrets and supply-chain jobs
+- `.github/workflows/ci.yml`: check, secrets, supply-chain and codex jobs
 
 ## Commands
 - `make setup`: run once; turns on the pre-commit secret scan (needs `brew install gitleaks`)
 - `make check`: the only gate (lint, types, tests, context budgets, pinned actions, harness files)
+- `make codex-check`: the real Codex CLI, logged out, loads this harness (needs Node)
 - `uv run pytest <path>`: one test file while working
 
 ## Conventions

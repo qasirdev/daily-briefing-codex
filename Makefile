@@ -1,4 +1,4 @@
-.PHONY: check lint typecheck test context pinned harness setup
+.PHONY: check lint typecheck test context pinned harness codex-check setup
 
 check: lint typecheck test context pinned harness
 
@@ -20,6 +20,11 @@ pinned:
 
 harness:
 	uv run python plugins/fde-harness-codex/scripts/check_harness.py .
+
+# Proves that the pinned, logged-out Codex CLI loads this harness. Needs Node; no key or model call.
+codex-check:
+	npm ci --ignore-scripts --no-audit --no-fund --prefix plugins/fde-harness-codex/ci
+	uv run python plugins/fde-harness-codex/scripts/verify_codex.py --codex plugins/fde-harness-codex/ci/node_modules/.bin/codex
 
 setup:
 	git config core.hooksPath plugins/fde-harness-codex/githooks
