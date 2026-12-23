@@ -30,7 +30,7 @@ from backend.app.features.briefing.service import (
     resume_run,
     start_run,
 )
-from backend.app.features.briefing.sources import open_tasks
+from backend.app.features.briefing.sources import open_tasks, wishes
 from backend.app.features.briefing.store import SqlBriefingStore
 from backend.app.features.calendar.fixture import load_fixture
 from backend.app.features.calendar.source import CalendarSource
@@ -45,7 +45,6 @@ from backend.app.features.evals.cases import GOLDEN, load_cases
 from backend.app.features.evals.runner import MAX_COST_USD, PASS_MARK, run_evals
 from backend.app.features.llm.check import check_models
 from backend.app.features.llm.client import client_for, client_for_model
-from backend.app.features.preferences.repo import texts as preference_texts
 from backend.app.features.runs.limits import RunLimits
 from backend.app.features.runs.repo import RunStore
 from backend.app.features.runs.tracing import disable_third_party_tracing
@@ -91,13 +90,9 @@ async def _calendar(settings: Settings, stack: AsyncExitStack) -> CalendarSource
 
 
 def _graph_deps(settings: Settings, sessions: Sessions, calendar: CalendarSource) -> GraphDeps:
-    async def load_preferences() -> list[str]:
-        async with sessions() as session:
-            return await preference_texts(session)
-
     return GraphDeps(
         load_tasks=lambda: open_tasks(sessions),
-        load_preferences=load_preferences,
+        load_preferences=lambda: wishes(sessions),
         calendar=calendar,
         agents={role: client_for(settings, role) for role in AGENT_ROLES},
         store=SqlBriefingStore(sessions),
