@@ -2,7 +2,7 @@
 
 A personal daily briefing built from your tasks and calendar, inside a **Codex-native harness**: `AGENTS.md` rules, skills, agents, command rules, hooks and an installable plugin.
 
-> **Status: phase 2 of 4.** A planner agent writes a cited briefing, reviewer agents check it, and you read it in the browser. The next phases add actions you approve, and delivery.
+> **Status: phase 3 of 4.** A planner agent writes a cited briefing, reviewer agents check it, and you read it in the browser. It can suggest actions, and none happens until you approve it. The last phase adds delivery, a one-command demo and signed releases.
 
 ## The harness
 
@@ -33,9 +33,10 @@ codex plugin add fde-harness-codex@qasirdev-codex-tools
 | Command | Proves |
 |---|---|
 | `make check` | Lint, types, tests, size limits for `AGENTS.md`, pinned Actions, well-formed harness files, and the dashboard's own lint, types, tests and build |
+| `make browser` | The dashboard in a real browser: approve and undo, held briefings, accessibility, small screens |
 | `make codex-check` | The real Codex CLI, logged out, loads the rules, agents and skills, gives the expected decision for each sample command, and installs the plugin into an empty home |
 | `make eval` | The agents, scored on invented days: useful plans, and attacks the reviewers must stop. It costs money (no new case starts after $4), so a person starts it. No live run has been made yet |
-| CI | Both of the above, a secret scan, a dependency audit and a software bill of materials |
+| CI | All of the above except the evals, a secret scan, a dependency audit and a software bill of materials |
 
 ## Limits
 - `make codex-check` shows that Codex loads the harness. It does not run a live Codex session, which needs an account.

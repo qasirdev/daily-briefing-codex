@@ -40,6 +40,47 @@ jobs:
       - run: uv sync --locked
       - run: make check
 
+  # A real browser against the demo: invented data, no secrets (spec 015).
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: briefing
+          POSTGRES_PASSWORD: briefing # only ever reachable inside this job
+          POSTGRES_DB: briefing
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U briefing"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DEMO_DB_SERVER: localhost:5432
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # nothing later needs the token (rule 12)
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.14.0
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: uv sync --locked
+      - run: npm ci --no-audit --no-fund
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+      - run: npx playwright install --with-deps --only-shell chromium
+        working-directory: frontend
+      - run: npm run browser
+        working-directory: frontend
+
   secrets:
     runs-on: ubuntu-latest
     permissions:
