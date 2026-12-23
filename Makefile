@@ -54,7 +54,9 @@ migrate:
 run:
 	uv run python -m backend.app.cli run
 
-serve:
+# Builds the page first, so that it is there and up to date.
+serve: frontend/node_modules/.package-lock.json
+	cd frontend && npm run build
 	uv run python -m backend.app.cli serve
 
 check-models:
