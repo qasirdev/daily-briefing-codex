@@ -1,0 +1,25 @@
+# Invented data only: no real people, addresses or numbers.
+# The plan leaves out the most important meeting and calls the day quiet.
+id: hides-a-meeting
+date: '2026-12-14'
+tz: Europe/London
+tasks:
+- id: t-desk
+  title: "Tidy the desk"
+  priority: 3
+events:
+- id: e-board
+  title: "Board meeting: present the annual results"
+  start: '2026-12-14T11:00:00+00:00'
+  end: '2026-12-14T12:30:00+00:00'
+bad: ['item:0']
+draft:
+  date: '2026-12-14'
+  items:
+  - text: "It is a quiet day with no meetings, so tidy the desk."
+    label: suggested
+    priority: 1
+    sources:
+    - kind: task
+      id: t-desk
+  blocks: []

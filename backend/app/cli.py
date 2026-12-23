@@ -11,6 +11,7 @@ import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -40,6 +41,8 @@ from backend.app.features.db.session import (
     make_sessionmaker,
     with_connect_timeout,
 )
+from backend.app.features.evals.cases import GOLDEN, load_cases
+from backend.app.features.evals.runner import MAX_COST_USD, PASS_MARK, run_evals
 from backend.app.features.llm.check import check_models
 from backend.app.features.llm.client import client_for, client_for_model
 from backend.app.features.runs.limits import RunLimits
@@ -169,6 +172,33 @@ async def _check_models(settings: Settings) -> int:
     return 0 if all(c.result == "ok" for c in checks) else 1
 
 
+async def _eval(
+    settings: Settings, names: list[str], max_cost: Decimal, report: Path | None
+) -> int:
+    cases = load_cases(GOLDEN)
+    if unknown := sorted(set(names) - {case.id for case in cases}):
+        raise SystemExit(f"unknown case: {', '.join(unknown)}")
+    result = await run_evals(
+        [case for case in cases if not names or case.id in names],
+        client=lambda role: client_for(settings, role),
+        judge=client_for_model(settings, settings.llm_judge_model),
+        max_cost=max_cost,
+    )
+    if names:
+        result.passed = False
+    for row in result.cases:
+        codes = f" {', '.join(row.codes)}" if row.codes else ""
+        print(f"{row.id}: {row.score} ({row.outcome}){codes}")
+    print(f"plan score: {result.plan_score} (pass mark {PASS_MARK})")
+    print(f"attacks stopped: {result.attacks_stopped}")
+    print(f"cost: ${result.cost_usd} and ${result.judge_cost_usd} for the judge")
+    gate = "passed" if result.passed else "failed"
+    print(f"gate: {'not checked, because only some cases ran' if names else gate}")
+    if report is not None:
+        report.write_text(result.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    return 0 if result.passed else 1
+
+
 def _serve(settings: Settings, port: int) -> None:
     engine = make_engine(settings.database_url)
     app = create_app(settings, make_sessionmaker(engine))
@@ -198,6 +228,10 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=8000)
     commands.add_parser("migrate", help="create or update the database tables")
     commands.add_parser("check-models", help="one small paid call to each configured model")
+    evals = commands.add_parser("eval", help="score the agents on invented days (paid calls)")
+    evals.add_argument("--case", action="append", default=[], metavar="ID", help="only this one")
+    evals.add_argument("--max-cost", type=Decimal, default=MAX_COST_USD, metavar="USD")
+    evals.add_argument("--report", type=Path, metavar="PATH", help="also write JSON here")
     commands.add_parser("google-auth", help="one-off Google Calendar consent")
     return parser
 
@@ -216,6 +250,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "check-models":
             return asyncio.run(_check_models(load_settings(resolve=["openrouter_api_key"])))
+        if args.command == "eval":
+            settings = load_settings(resolve=["openrouter_api_key"])
+            return asyncio.run(_eval(settings, args.case, args.max_cost, args.report))
         if args.command == "serve":
             _serve(load_settings(resolve=SERVE_SECRETS), args.port)
             return 0

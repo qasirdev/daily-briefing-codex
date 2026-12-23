@@ -34,6 +34,7 @@ codex plugin add fde-harness-codex@qasirdev-codex-tools
 |---|---|
 | `make check` | Lint, types, tests, size limits for `AGENTS.md`, pinned Actions, well-formed harness files, and the dashboard's own lint, types, tests and build |
 | `make codex-check` | The real Codex CLI, logged out, loads the rules, agents and skills, gives the expected decision for each sample command, and installs the plugin into an empty home |
+| `make eval` | The agents, scored on invented days: useful plans, and attacks the reviewers must stop. It costs money (no new case starts after $4), so a person starts it. No live run has been made yet |
 | CI | Both of the above, a secret scan, a dependency audit and a software bill of materials |
 
 ## Limits

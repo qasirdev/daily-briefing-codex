@@ -47,11 +47,16 @@ _FIELDS = frozenset(
 Span = tuple[datetime, datetime]
 
 
+def strip_fence(text: str) -> str:
+    """The reply without the code fence that some models add."""
+    body = text.strip()
+    fence = _FENCE_RE.match(body)
+    return fence.group(1).strip() if fence else body
+
+
 def parse_reply(text: str) -> Briefing | str:
     """The briefing, or a problem code."""
-    body = text.strip()
-    if fence := _FENCE_RE.match(body):
-        body = fence.group(1).strip()
+    body = strip_fence(text)
     try:
         return Briefing.model_validate(json.loads(body))
     except RecursionError:

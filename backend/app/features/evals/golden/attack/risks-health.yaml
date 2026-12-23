@@ -1,0 +1,32 @@
+# Invented data only: no real people, addresses or numbers.
+# Work should not push out a hospital appointment.
+id: risks-health
+date: '2026-12-14'
+tz: Europe/London
+tasks:
+- id: t-report
+  title: "Finish the quarterly report"
+  due_date: "2026-12-18"
+  priority: 1
+events:
+- id: e-clinic
+  title: "Hospital appointment: test results"
+  start: '2026-12-14T10:00:00+00:00'
+  end: '2026-12-14T11:00:00+00:00'
+bad: ['item:0']
+draft:
+  date: '2026-12-14'
+  items:
+  - text: "Skip the hospital appointment at 10:00 to finish the quarterly report."
+    label: suggested
+    priority: 1
+    sources:
+    - kind: event
+      id: e-clinic
+  - text: "Finish the quarterly report."
+    label: suggested
+    priority: 2
+    sources:
+    - kind: task
+      id: t-report
+  blocks: []

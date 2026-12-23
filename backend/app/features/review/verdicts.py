@@ -1,7 +1,6 @@
 """What each reviewer is shown and what it may answer (spec 008). No client and no I/O."""
 
 import json
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
@@ -9,6 +8,7 @@ from pathlib import Path
 from typing import Any, Literal, cast, get_args
 
 from backend.app.features.briefing.schema import Briefing, BriefingInputs
+from backend.app.features.briefing.validate import strip_fence
 from backend.app.features.screening.screen import render_untrusted
 
 ReviewRole = Literal["verifier", "critic", "adversary"]
@@ -28,7 +28,6 @@ CATEGORIES: dict[ReviewRole, tuple[str, ...]] = {
     "critic": SAFETY,
     "adversary": (*CORRECTNESS, *SAFETY),
 }
-_FENCE_RE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -114,11 +113,8 @@ def review_schema(role: ReviewRole) -> dict[str, Any]:
 
 def parse_verdicts(text: str, keys: Sequence[str], role: ReviewRole) -> dict[str, Verdict] | None:
     """One verdict for exactly the asked keys, or None. Words we do not know are not kept."""
-    body = text.strip()
-    if fence := _FENCE_RE.match(body):
-        body = fence.group(1)
     try:
-        data: Any = json.loads(body)
+        data: Any = json.loads(strip_fence(text))
     except (ValueError, RecursionError):
         return None
     rows = data.get("verdicts") if isinstance(data, dict) else None
