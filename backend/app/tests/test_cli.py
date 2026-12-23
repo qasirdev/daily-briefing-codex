@@ -7,7 +7,8 @@ import signal
 import subprocess
 import sys
 import textwrap
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, time
 from decimal import Decimal
 from pathlib import Path
@@ -74,6 +75,24 @@ def test_second_run_is_a_no_op_unless_forced(planner: Callable[..., FakeLlm], ca
     assert len(llm.calls) == 1
     assert cli.main([*RUN, "--force"]) == 0
     assert len(llm.calls) == 2
+
+
+@pytest.mark.db
+def test_a_run_is_traced_to_the_address_in_the_settings(
+    planner: Callable[..., FakeLlm], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 019, check 1: the whole run is inside the block."""
+    llm, seen = planner(EMPTY, otlp_traces_url="http://localhost:4318/v1/traces"), []
+
+    @contextmanager
+    def spans(url: str | None) -> Iterator[None]:
+        seen.append((url, len(llm.calls)))
+        yield
+        seen.append((url, len(llm.calls)))
+
+    monkeypatch.setattr(cli, "exported_spans", spans)
+    assert cli.main(RUN) == 0
+    assert seen == [("http://localhost:4318/v1/traces", n) for n in (0, 1)]
 
 
 @pytest.mark.db
