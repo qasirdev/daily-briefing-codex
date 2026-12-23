@@ -15,10 +15,20 @@ export function BriefingItems({ briefing, tz, onChanged }: Props) {
   const doubted = new Set(
     briefing.status === "needs_review" ? concerns.map((concern) => concern.entry) : [],
   );
-  if (items.length === 0) return <p className="mt-4">Nothing needs your attention today.</p>;
+  const notice = (
+    <div className="mt-3 empty:hidden">{problem && <Notice urgent>{problem}</Notice>}</div>
+  );
+  if (items.length === 0) {
+    return (
+      <>
+        {notice}
+        <p className="mt-4">Nothing needs your attention today.</p>
+      </>
+    );
+  }
   return (
     <>
-      <div className="mt-3 empty:hidden">{problem && <Notice urgent>{problem}</Notice>}</div>
+      {notice}
       <ol className="mt-4 grid gap-5">
         {items.map((item) => {
           const observed = item.label === "observed";

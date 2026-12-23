@@ -7,7 +7,7 @@ Agents that did not write the plan check it before it is published. The verifier
 - Steps after `validate`: `verify` and `critique` in parallel, `challenge` only when needed, then `decide`.
 - Reviewers see the screened inputs and the draft. They never see the planner's reasoning or each other's verdicts, and they have no tools or credentials.
 - A reviewer answers with one verdict per entry: `ok`, `bad` or `unsure`, and a category from a fixed list. It gives no reasons, so no text of its own can travel further.
-- Entries are `item:<n>`, `block:<n>` and `briefing` for the whole.
+- Entries are `item:<n>`, `block:<n>` and `briefing` for the whole. An objection kept from a draft that was rewritten names `earlier` instead.
 - An entry goes to the adversary when the two disagree, when either is unsure, or when it cites text that screening flagged as an instruction.
 - The adversary can clear a doubt about correctness. If it clears a safety objection by the critic, the briefing is still held, also when another entry was rewritten in between.
 - `unsure` is a question, not an objection. The adversary may answer it.

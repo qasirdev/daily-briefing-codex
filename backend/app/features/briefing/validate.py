@@ -34,10 +34,12 @@ _TIME_RE = re.compile(
 )
 _NAMED_TIMES = {"noon": "12:00", "midday": "12:00", "midnight": "00:00"}
 _NAMED_TIME_RE = re.compile(rf"\b(?:{'|'.join(_NAMED_TIMES)})\b", re.IGNORECASE)
-# Links, email addresses and phone numbers: things a person might act on.
+# Links, email addresses and phone numbers: things a person might act on. "Node.js" and
+# "plan.pdf" are not: no site address ends like that.
+_NOT_A_SITE = r"(?!(?:js|ts|json|pdf|docx?|xlsx?|pptx?|csv|txt|png|jpe?g)\b)"
 _LINK_RE = re.compile(
     r"https?://[^\s<>\"]+|[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+"
-    r"|\b(?:[\w-]{1,63}\.)+[^\W\d_]{2,24}\b(?:/[^\s<>\"]*)?",
+    rf"|\b(?:[\w-]{{1,63}}\.)+{_NOT_A_SITE}[^\W\d_]{{2,24}}\b(?:/[^\s<>\"]*)?",
     re.IGNORECASE,
 )
 _LINK_START_RE = re.compile(r"^(?:https?://)?(?:www\.)?")
@@ -235,7 +237,9 @@ def _changes_nothing(p: Proposal, inputs: BriefingInputs) -> bool:
 
 
 def _long_words(texts: Iterable[str]) -> set[str]:
-    return set(re.findall(r"\w{4,}", "\n".join(texts).casefold()))
+    text = unicodedata.normalize("NFKC", "\n".join(texts)).casefold()
+    seen = "".join(char for char in text if unicodedata.category(char) != "Cf")
+    return set(re.findall(r"\w{4,}", seen))
 
 
 def _from_an_event(p: Proposal, known: Mapping[str, str], cited: Collection[str]) -> bool:

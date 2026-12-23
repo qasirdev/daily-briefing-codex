@@ -87,7 +87,9 @@ export function concernText({ category, entry }: Concern, briefing: Briefing): s
     ? `“${item.text}”`
     : block
       ? `Focus time for “${block.task.title}”`
-      : "The whole plan";
+      : entry === "earlier"
+        ? "An earlier draft of this plan"
+        : "The whole plan";
   return `${about}: ${CONCERNS[category] ?? "a reviewer raised another concern."}`;
 }
 

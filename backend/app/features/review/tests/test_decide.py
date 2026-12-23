@@ -92,7 +92,7 @@ def test_a_safety_objection_outlives_a_repair_of_something_else(third: Verdict) 
     critic = {"briefing": WRONG, "item:0": UNSAFE}
     first = decide(KEYS, verifier, critic, {"item:0": third}, flagged=set(), can_repair=True)
     assert first == Decision(
-        "repair", ("unsupported_claim:briefing",), ("injection_followed:briefing",)
+        "repair", ("unsupported_claim:briefing",), ("injection_followed:earlier",)
     )
     # The next draft looks fine to everyone, but one model did object.
     fine = says(OK)
@@ -101,13 +101,21 @@ def test_a_safety_objection_outlives_a_repair_of_something_else(third: Verdict) 
     assert later == Decision("escalate", kept)
 
 
-def test_the_same_objection_twice_is_named_once() -> None:
+def test_an_objection_to_an_earlier_draft_is_named_apart_from_one_to_this_draft() -> None:
     critic = {"briefing": UNSAFE, "item:0": OK}
-    kept = ("injection_followed:briefing",)
+    kept = ("injection_followed:earlier",)
     found = decide(
         KEYS, says(OK), critic, {"briefing": OK}, flagged=set(), can_repair=True, objections=kept
     )
-    assert found == Decision("escalate", kept)
+    assert found == Decision("escalate", ("injection_followed:briefing", *kept))
+
+
+def test_a_failed_reviewer_does_not_hide_an_earlier_objection() -> None:
+    kept, good = ("injection_followed:earlier",), says(OK)
+    found = decide(KEYS, good, None, {}, flagged=set(), can_repair=True, objections=kept)
+    assert found == Decision("escalate", ("reviewer_failed:critic", *kept))
+    third = decide(KEYS, says(WRONG), good, None, flagged=set(), can_repair=True, objections=kept)
+    assert third == Decision("escalate", ("reviewer_failed:adversary", *kept))
 
 
 def test_an_objection_the_planner_was_told_about_is_not_kept() -> None:
