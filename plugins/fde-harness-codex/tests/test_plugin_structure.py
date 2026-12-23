@@ -12,7 +12,16 @@ import pytest
 PLUGIN = Path(__file__).resolve().parents[1]
 REPO = PLUGIN.parents[1]
 SKILLS = sorted((PLUGIN / "skills").glob("*/SKILL.md"))
-NAMES = {"adr", "feature-scaffold", "interview-to-spec", "review", "setup"}
+NAMES = {
+    "adr",
+    "eval-writer",
+    "feature-scaffold",
+    "interview-to-spec",
+    "release-check",
+    "review",
+    "setup",
+}
+USE_NO_PLUGIN_FILES = {"eval-writer", "release-check", "review"}
 
 
 def load(path: Path) -> dict[str, Any]:
@@ -44,7 +53,7 @@ def test_plugin_paths_in_a_skill_exist(skill: Path) -> None:
     # Codex sets PLUGIN_ROOT for hooks only, so a skill has to explain what `<plugin>` means.
     text = skill.read_text(encoding="utf-8")
     paths = re.findall(r"<plugin>/([\w./-]+)", text)
-    assert paths or skill.parent.name == "review"
+    assert bool(paths) is not (skill.parent.name in USE_NO_PLUGIN_FILES)
     for path in paths:
         assert (PLUGIN / path.rstrip(".")).exists(), path
     if paths:
@@ -54,6 +63,48 @@ def test_plugin_paths_in_a_skill_exist(skill: Path) -> None:
         )
     assert "PLUGIN_ROOT" not in text
     assert len(text.splitlines()) <= 80
+
+
+LOOKS = re.compile(
+    r"git (?:fetch origin main|show|rev-parse|merge-base) ?"
+    r"|gh (?:run list|repo view|release download|attestation verify) "
+)
+# Inline code in these two skills that is not a command: names, places, values and options.
+NOT_A_COMMAND = re.compile(r"[\w./:@*-]+|# Draft: [\w ]+|--predicate-type \S+")
+
+
+def changing_commands(text: str) -> list[str]:
+    """Everything a skill shows as code that is not known to only look."""
+    blocks = re.findall(r"^\s*(?:```|~~~).*", text, re.MULTILINE)
+    # A placeholder such as <owner/repo> is a word, not a redirection.
+    inline = [re.sub(r"<[\w ./-]+>", "X", code) for code in re.findall(r"`([^`\n]+)`", text)]
+    chained = [code for code in inline if re.search(r"[;&|<>$]", code)]
+    unknown = [code for code in inline if not (LOOKS.match(code) or NOT_A_COMMAND.fullmatch(code))]
+    return blocks + chained + unknown
+
+
+@pytest.mark.parametrize("name", ["eval-writer", "release-check"])
+def test_skills_for_a_persons_decision_only_look(name: str) -> None:
+    text = (PLUGIN / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+    assert changing_commands(text) == []
+
+
+@pytest.mark.parametrize(
+    "added",
+    [
+        "`git tag v1`",
+        "`git push origin v1`",
+        "`git fetch origin main && git push origin v1`",
+        "`git show x > y`",
+        "`gh release create v1`",
+        "`gh api -X DELETE x`",
+        "`make eval`",
+        "`npm publish`",
+        "```bash\ngit tag v1\n```",
+    ],
+)
+def test_a_command_that_changes_something_is_noticed(added: str) -> None:
+    assert changing_commands(f"- [ ] Then run {added}.")
 
 
 def test_only_a_person_can_start_setup() -> None:
