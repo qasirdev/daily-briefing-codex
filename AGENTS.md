@@ -7,7 +7,8 @@ briefing that will be built with it (LangGraph agents; not started yet).
 - `specs/`: one spec per feature; `specs/000-standing-rules.md` applies to everything
 - `docs/superpowers/plans/`: implementation plans
 - `plugins/fde-harness-codex/scripts/`: check scripts shared by git hooks, `make check` and CI
-- `.codex/hooks.json`: Codex hooks for this repo; `.codex/fde-harness.json`: their settings
+- `.codex/`: Codex config, agents, command rules and hooks for this repo
+- `.agents/skills/add-feature/`: the build loop below, as a skill
 - `plugins/fde-harness-codex/hooks/`: the same hooks for repos that install the plugin
 - `plugins/fde-harness-codex/githooks/`: the git pre-commit secret scan
 - `scripts/`, `tests/`: repo tooling and its tests
@@ -15,13 +16,14 @@ briefing that will be built with it (LangGraph agents; not started yet).
 
 ## Commands
 - `make setup`: run once; turns on the pre-commit secret scan (needs `brew install gitleaks`)
-- `make check`: the only gate (lint, types, tests, context budgets, pinned actions)
+- `make check`: the only gate (lint, types, tests, context budgets, pinned actions, harness files)
 - `uv run pytest <path>`: one test file while working
 
 ## Conventions
 - Python 3.12 through uv. Add dependencies with `uv add`; never edit `uv.lock` by hand.
   `uv` refuses releases younger than 14 days (standing rule 9).
-- Scripts under `plugins/` use only the standard library and stay Python 3.9 compatible.
+- Scripts under `plugins/` use only the standard library and stay Python 3.9 compatible. The few
+  that read TOML need 3.11 and say so; no hook does.
 - Hooks exit 0 to allow and 2 to block, with the reason on stderr. They never write to stdout.
   The commit guard blocks a commit it cannot work out. A missing or broken formatter never blocks.
   A test gate that cannot run exits 1, which only shows a message. Hooks run outside the

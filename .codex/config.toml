@@ -1,0 +1,10 @@
+# Project defaults for Codex. Codex reads this file only after you trust the project.
+sandbox_mode = "workspace-write"
+approval_policy = "on-request"
+web_search = "disabled"
+
+[sandbox_workspace_write]
+network_access = false
+
+[agents]
+max_threads = 4
