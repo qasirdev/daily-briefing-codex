@@ -175,7 +175,7 @@ def test_patch_paths_reads_headers_only():
 
 **Files:**
 - Create: `plugins/fde-harness-codex/.codex-plugin/plugin.json`, `.agents/plugins/marketplace.json`, `plugins/fde-harness-codex/{README,CHANGELOG}.md`
-- Create: `plugins/fde-harness-codex/skills/{setup,interview-to-spec,feature-scaffold,adr,eval-writer,review,release-check}/SKILL.md`, `plugins/fde-harness-codex/skills/setup/agents/openai.yaml`
+- Create: `plugins/fde-harness-codex/skills/{setup,interview-to-spec,feature-scaffold,adr,review}/SKILL.md`, `plugins/fde-harness-codex/skills/setup/agents/openai.yaml`
 - Create: `plugins/fde-harness-codex/templates/{AGENTS,adr,spec,standing-rules}.md`, `plugins/fde-harness-codex/templates/agents/{reviewer,security-reviewer}.toml`
 - Create: `plugins/fde-harness-codex/scripts/{scaffold,merge_gate}.py`
 - Modify: `plugins/fde-harness-codex/scripts/verify_codex.py`
@@ -186,7 +186,7 @@ def test_patch_paths_reads_headers_only():
 - Produces: `scaffold.py feature ROOT NAME` and `next-number DIR WIDTH`; `merge_gate.py PR --repo R --reviewer LOGIN [--merge]`
 
 - [ ] **Step 1: Port `merge_gate.py` and its tests unchanged.** Port `scaffold.py`; it creates `AGENTS.md`, `__init__.py` and `tests/__init__.py`, and no `CLAUDE.md`.
-- [ ] **Step 2: Port the skills and templates.** Skills refer to scripts by path relative to their own `SKILL.md`, because `PLUGIN_ROOT` is set only for hooks. `review` starts the `reviewer` and `security-reviewer` agents in parallel. `release-check` uses this repo's names. `setup` also offers to copy the two reviewer agents into `.codex/agents/`, because Codex plugins do not carry agents. `setup` is explicit-only: `policy.allow_implicit_invocation: false`.
+- [ ] **Step 2: Port the skills and templates.** Skills refer to scripts by path relative to their own `SKILL.md`, because `PLUGIN_ROOT` is set only for hooks. `review` starts the `reviewer` and `security-reviewer` agents in parallel. `eval-writer` and `release-check` come later, with the evals and the release workflow they describe. `setup` also offers to copy the two reviewer agents into `.codex/agents/`, because Codex plugins do not carry agents. `setup` is explicit-only: `policy.allow_implicit_invocation: false`.
 - [ ] **Step 3: Write the structure tests:** each template agent is byte-identical to `.codex/agents/`; every relative script path in a skill exists; no file under `plugins/fde-harness-codex/` contains `CLAUDE_PLUGIN_ROOT` or `.claude/`.
 - [ ] **Step 4: Port the portability tests:** in a temporary git repo with no `backend/`, `specs/` or Makefile, each hook command from the plugin's `hooks.json` runs with only `PLUGIN_ROOT` set and gives the expected exit code.
 - [ ] **Step 5: Extend `verify_codex.py`:** add this repo as a marketplace, install `fde-harness-codex@qasirdev-codex-tools` into the isolated home, confirm that it is listed as enabled at `0.1.0`, and that all implicit skills appear in `prompt-input`.
