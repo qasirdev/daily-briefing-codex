@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     briefing_tz: str = "Europe/London"
     briefing_at: time = time(9, 0)
 
+    otlp_traces_url: str | None = None  # an OpenTelemetry collector (spec 019); off by default
+
     # Off unless a channel is listed (spec 016).
     delivery_channels: Annotated[list[Literal["email", "slack"]], NoDecode] = []
     smtp_host: str | None = None

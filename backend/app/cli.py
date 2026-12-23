@@ -48,6 +48,7 @@ from backend.app.features.evals.cases import GOLDEN, load_cases
 from backend.app.features.evals.runner import MAX_COST_USD, PASS_MARK, run_evals
 from backend.app.features.llm.check import check_models
 from backend.app.features.llm.client import client_for, client_for_model
+from backend.app.features.runs.export import exported_spans
 from backend.app.features.runs.limits import RunLimits
 from backend.app.features.runs.repo import RunStore
 from backend.app.features.runs.tracing import disable_third_party_tracing
@@ -321,7 +322,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         settings = load_settings(resolve=run_secrets)
         day = args.date or datetime.now(ZoneInfo(settings.briefing_tz)).date()
-        return asyncio.run(_run(settings, day, args.resume, args.force))
+        with exported_spans(settings.otlp_traces_url):
+            return asyncio.run(_run(settings, day, args.resume, args.force))
     except DB_CONNECTION_ERRORS:
         print("error: database_unavailable", file=sys.stderr)  # the driver's text names the host
         return 1

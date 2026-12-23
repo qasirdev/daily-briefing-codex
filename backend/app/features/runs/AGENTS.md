@@ -7,6 +7,7 @@ Spec: `specs/005-planner-run.md`.
 ## Owns
 - `repo.py`: `RunStore`, `RunView`, `StepView`, `RunState`, `RunSummary`.
 - `tracing.py`: `app_span`, `traced_step`, `StepResult`, `StepStatus`, `RUN_DEADLINE`, `set_attrs`, `ALLOWED_ATTRIBUTE_KEYS`, `StepRecorder`, `disable_third_party_tracing` (forces LangSmith off; the command line calls it first).
+- `export.py`: `exported_spans(url)` sends the spans to a collector when one is set (spec 019).
 - `routes.py`: `/api/runs` (spec 006).
 - `limits.py`: `RunLimits`, `limited_call`, `BudgetExceededError`, `TERMINAL_ERROR_CODES`, `LimitRecorder`, `MemoryLimitRecorder`.
 
