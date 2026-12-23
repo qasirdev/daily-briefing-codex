@@ -1,7 +1,7 @@
 {
   "name": "fde-harness-codex",
   "version": "0.1.0",
-  "description": "A guarded agent workflow for Codex: secret-scan and .env guards, format on edit, a test gate, and skills for specs, features, decisions and independent review.",
+  "description": "A guarded agent workflow for Codex: secret-scan and .env guards, format on edit, a test gate, and skills for specs, features, decisions, evals, releases and independent review.",
   "author": { "name": "qasirdev" },
   "license": "UNLICENSED",
   "homepage": "https://github.com/qasirdev/daily-briefing-codex",

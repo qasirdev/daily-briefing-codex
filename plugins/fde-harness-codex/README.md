@@ -28,6 +28,8 @@ Then start Codex in your repo, review and trust the plugin's hooks when it asks,
 | `feature-scaffold` | Create a feature folder with its own `AGENTS.md` |
 | `adr` | Record an architecture decision |
 | `review` | Get a combined verdict from two fresh-context reviewers |
+| `eval-writer` | Turn a mistake by an agent into a draft eval case, with invented data |
+| `release-check` | Go through what must be true before and after a release tag |
 
 ## Settings
 `.codex/fde-harness.json` in your repo. Every key is optional.
