@@ -21,13 +21,13 @@ dev = [
 exclude-newer = "14 days"
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "plugins/fde-harness-codex/tests"]
+testpaths = ["tests", "backend", "plugins/fde-harness-codex/tests"]
 pythonpath = ["plugins/fde-harness-codex/scripts", "plugins/fde-harness-codex/tests", "."]
 addopts = "--import-mode=importlib"
 
 [tool.mypy]
 strict = true
-files = ["plugins/fde-harness-codex/scripts"]
+files = ["backend", "plugins/fde-harness-codex/scripts"]
 
 [tool.ruff]
 target-version = "py312"
