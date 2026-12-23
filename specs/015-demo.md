@@ -1,7 +1,7 @@
 # Demo: the whole app with invented data
 
 ## What
-`make demo-local` starts the dashboard with three invented days, no accounts and no keys. The agents' replies are scripted. Everything else is the real thing: the graph, the checks, the reviewers' rules, the database and the page.
+`make demo` starts the dashboard with three invented days. It needs Docker, no accounts and no keys. The agents' replies are scripted. Everything else is the real thing: the graph, the checks, the reviewers' rules, the database and the page.
 
 ## Constraints
 - It makes no model, calendar or mail call, and never builds a client for one. It reads neither `.env` nor the Keychain.
@@ -20,3 +20,6 @@
 3. A second start gives the same fresh data.
 4. Browser tests run against the demo: sign in, approve and undo, publish a held briefing, add a preference, rate an item, sign out.
 5. No page has an accessibility error that axe can find, in light and dark, and none scrolls sideways at 360 pixels.
+6. The images are pinned by digest. The app runs as an unprivileged user on a read-only file system, and only this computer can reach it.
+7. The image can hold only the code: everything else is left out unless it is listed.
+8. CI runs the README's demo command as written, then the browser tests against what it started.

@@ -1,0 +1,16 @@
+# Everything stays out of the image except what the demo needs.
+*
+!pyproject.toml
+!uv.lock
+!.python-version
+!backend
+!frontend
+**/.env*
+**/__pycache__
+**/tests
+backend/app/features/evals/drafts
+frontend/node_modules
+frontend/.next
+frontend/out
+frontend/e2e
+frontend/test-results

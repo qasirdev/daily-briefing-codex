@@ -1,4 +1,4 @@
-.PHONY: check dashboard dashboard-dev lint typecheck test context pinned harness codex-check setup db-up db-down test-db migrate run serve check-models eval feedback demo-local browser schedule unschedule
+.PHONY: check dashboard dashboard-dev lint typecheck test context pinned harness codex-check setup db-up db-down test-db migrate run serve check-models eval feedback demo-local browser schedule unschedule demo demo-down
 
 check: lint typecheck test context pinned harness dashboard
 
@@ -79,7 +79,14 @@ feedback:
 browser: dashboard
 	cd frontend && npx playwright install chromium --only-shell && npm run browser
 
-# The dashboard with invented data on http://localhost:8000. No accounts, no keys.
+# The dashboard with invented data on http://localhost:8000. No accounts, no keys, only Docker.
+demo:
+	docker compose -f deploy/demo/compose.yaml up --build --wait
+
+demo-down:
+	docker compose -f deploy/demo/compose.yaml down --volumes
+
+# The same without an image, while working on the code.
 demo-local: dashboard db-up
 	uv run python -m backend.app.demo
 
