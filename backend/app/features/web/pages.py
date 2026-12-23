@@ -7,6 +7,9 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException
+from starlette.responses import Response
+from starlette.types import Scope
 
 _INLINE_SCRIPT = re.compile(r"<script(?![^>]*\ssrc=)[^>]*>(.*?)</script>", re.DOTALL)
 
@@ -26,6 +29,13 @@ def content_policy(folder: Path) -> str:
     )
 
 
+class _Pages(StaticFiles):
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        if scope["path"].startswith("/api/") and scope["method"] in ("GET", "HEAD"):
+            raise HTTPException(404)  # a code, not the dashboard's "not found" page
+        return await super().get_response(path, scope)
+
+
 def mount_dashboard(app: FastAPI, folder: Path) -> None:
     if (folder / "index.html").is_file():
-        app.mount("/", StaticFiles(directory=folder, html=True), name="dashboard")
+        app.mount("/", _Pages(directory=folder, html=True), name="dashboard")

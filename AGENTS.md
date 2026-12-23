@@ -7,6 +7,7 @@ briefing built with it (so far only the schedule; the LangGraph agents come next
 - `specs/`: one spec per feature; `specs/000-standing-rules.md` applies to everything
 - `docs/superpowers/plans/`: implementation plans
 - `backend/app/features/<name>/`: one folder per feature, each with its own `AGENTS.md`
+- `frontend/`: the dashboard, built to plain files that the backend serves
 - `.codex/`: Codex config, agents, command rules and hooks for this repo
 - `.agents/skills/add-feature/`: the build loop below, as a skill
 - `plugins/fde-harness-codex/`: the installable plugin, and the check scripts used here and in CI
@@ -15,7 +16,8 @@ briefing built with it (so far only the schedule; the LangGraph agents come next
 
 ## Commands
 - `make setup`: run once; turns on the pre-commit secret scan (needs `brew install gitleaks`)
-- `make check`: the only gate (lint, types, tests, context budgets, pinned actions, harness files)
+- `make check`: the only gate (lint, types, tests, context budgets, pinned actions, harness
+  files, dashboard)
 - `make codex-check`: the real Codex CLI, logged out, loads this harness (needs Node)
 - `uv run pytest <path>`: one test file while working
 - `make db-up`, then `make test-db`: the database tests, on Postgres at port 54330

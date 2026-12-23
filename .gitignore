@@ -29,6 +29,11 @@ eval-report.json
 
 # Node
 node_modules/
+frontend/.next/
+frontend/out/
+frontend/test-results/
+frontend/next-env.d.ts
+*.tsbuildinfo
 
 # Eval drafts: unfinished, never loaded; a human moves a finished one into golden/
 backend/app/features/evals/drafts/

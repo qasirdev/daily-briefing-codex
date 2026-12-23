@@ -1,6 +1,7 @@
 """Standing rule 9: dependency updates arrive weekly, one per PR, at least 14 days old."""
 
 import re
+import subprocess
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -28,9 +29,27 @@ def test_every_manifest_is_watched_where_it_lives() -> None:
     updates = {u["package-ecosystem"]: u for u in _updates()}
     assert set(updates) == set(MANIFESTS)
     for ecosystem, paths in MANIFESTS.items():
-        directory = ROOT / updates[ecosystem]["directory"].lstrip("/")
-        for path in paths:
-            assert (directory / path).exists(), ecosystem
+        update = updates[ecosystem]
+        for folder in update.get("directories") or [update["directory"]]:
+            for path in paths:
+                assert (ROOT / folder.lstrip("/") / path).exists(), (ecosystem, folder)
+
+
+def test_every_npm_project_is_watched_and_refuses_young_releases() -> None:
+    tracked = subprocess.run(
+        ["git", "ls-files", "*package-lock.json"],  # noqa: S607
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    ).stdout.split()
+    folders = {f"/{Path(path).parent}" for path in tracked}
+    [npm] = [u for u in _updates() if u["package-ecosystem"] == "npm"]
+    assert folders == set(npm["directories"])
+    settings = (ROOT / "frontend" / ".npmrc").read_text(encoding="utf-8")
+    match = re.search(r"^min-release-age=(\d+)$", settings, re.MULTILINE)
+    assert match and int(match.group(1)) >= MIN_COOLDOWN_DAYS
 
 
 def test_updates_are_weekly_ungrouped_and_cooled_down() -> None:

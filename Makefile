@@ -1,6 +1,17 @@
-.PHONY: check lint typecheck test context pinned harness codex-check setup db-up db-down test-db migrate run serve check-models
+.PHONY: check dashboard dashboard-dev lint typecheck test context pinned harness codex-check setup db-up db-down test-db migrate run serve check-models
 
-check: lint typecheck test context pinned harness
+check: lint typecheck test context pinned harness dashboard
+
+# Lint, types, tests and a build of the web page in `frontend/`. Needs Node 24.15 or later.
+dashboard: frontend/node_modules/.package-lock.json
+	cd frontend && npm run lint && npm run typecheck && npm test && npm run build
+
+dashboard-dev: frontend/node_modules/.package-lock.json
+	cd frontend && npm run dev
+
+frontend/node_modules/.package-lock.json: frontend/package-lock.json
+	cd frontend && npm ci --no-audit --no-fund
+	touch $@
 
 lint:
 	uv run ruff check .
