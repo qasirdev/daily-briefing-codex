@@ -27,7 +27,7 @@ Spec: `specs/007-dashboard.md`. API: `specs/006-json-api.md`.
 
 ## Commands
 
-- `make dashboard`: lint, types, tests and build. `make serve` then serves the build.
+- `make dashboard`: lint, types, tests and build. `make serve` builds the page and serves it.
 - `make browser`: tests in `e2e/` against the demo (`specs/015-demo.md`). Needs `make db-up`.
 - `make dashboard-dev`: live reload on port 3010. Set `DEV_ORIGINS=http://localhost:3010`.
 

@@ -1,7 +1,7 @@
 # daily-briefing-codex
 
 The home of `fde-harness-codex`, a Codex-native harness and plugin, and of a personal daily
-briefing built with it (so far only the schedule; the LangGraph agents come next).
+briefing built with it: LangGraph agents, a FastAPI server and a Next.js dashboard.
 
 ## Repo map
 - `specs/`: one spec per feature; `specs/000-standing-rules.md` applies to everything
@@ -11,8 +11,10 @@ briefing built with it (so far only the schedule; the LangGraph agents come next
 - `.codex/`: Codex config, agents, command rules and hooks for this repo
 - `.agents/skills/add-feature/`: the build loop below, as a skill
 - `plugins/fde-harness-codex/`: the installable plugin, and the check scripts used here and in CI
+- `Dockerfile`, `deploy/demo/`: the demo image; `backend/app/demo.py` holds its invented days
+- `docs/setup.md`: the owner's steps for real accounts; an agent never runs them
 - `scripts/`, `tests/`: repo tooling and its tests
-- `.github/workflows/ci.yml`: check, secrets, supply-chain and codex jobs
+- `.github/workflows/`: `ci.yml` (check, browser, secrets, supply-chain, codex), `evals.yml`, `release.yml`
 
 ## Commands
 - `make setup`: run once; turns on the pre-commit secret scan (needs `brew install gitleaks`)
@@ -20,6 +22,7 @@ briefing built with it (so far only the schedule; the LangGraph agents come next
   files, dashboard)
 - `make codex-check`: the real Codex CLI, logged out, loads this harness (needs Node)
 - `uv run pytest <path>`: one test file while working
+- `make browser`: the dashboard in a real browser, on the demo's data (needs `make db-up`)
 - `make db-up`, then `make test-db`: the database tests, on Postgres at port 54330
 
 ## Conventions

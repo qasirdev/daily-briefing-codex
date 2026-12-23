@@ -40,6 +40,8 @@ const RUN_ERRORS: Record<string, string> = {
   budget_calls: "It reached its limit of model calls.",
   budget_cost: "It reached its cost limit.",
   run_timeout: "It ran out of time.",
+  calendar_auth:
+    "Google refused to show the calendar. See “When a run fails” in docs/setup.md for the causes.",
   nothing_to_resume: "It stopped before saving anything it could resume from.",
 };
 
