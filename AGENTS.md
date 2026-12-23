@@ -18,6 +18,7 @@ briefing built with it (so far only the schedule; the LangGraph agents come next
 - `make check`: the only gate (lint, types, tests, context budgets, pinned actions, harness files)
 - `make codex-check`: the real Codex CLI, logged out, loads this harness (needs Node)
 - `uv run pytest <path>`: one test file while working
+- `make db-up`, then `make test-db`: the database tests, on Postgres at port 54330
 
 ## Conventions
 - Python 3.12 through uv. Add dependencies with `uv add`; never edit `uv.lock` by hand.

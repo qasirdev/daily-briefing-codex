@@ -1,4 +1,4 @@
-.PHONY: check lint typecheck test context pinned harness codex-check setup
+.PHONY: check lint typecheck test context pinned harness codex-check setup db-up db-down test-db
 
 check: lint typecheck test context pinned harness
 
@@ -10,7 +10,7 @@ typecheck:
 	uv run mypy
 
 test:
-	uv run pytest -q
+	uv run pytest -q -n auto
 
 context:
 	python3 plugins/fde-harness-codex/scripts/check_context_budget.py .
@@ -25,6 +25,16 @@ harness:
 codex-check:
 	npm ci --ignore-scripts --no-audit --no-fund --prefix plugins/fde-harness-codex/ci
 	uv run python plugins/fde-harness-codex/scripts/verify_codex.py --codex plugins/fde-harness-codex/ci/node_modules/.bin/codex
+
+# A development Postgres on port 54330 (Docker, or Homebrew's postgresql@16).
+db-up:
+	scripts/dev_db.sh up
+
+db-down:
+	scripts/dev_db.sh down
+
+test-db:
+	TEST_DATABASE_URL=postgresql+psycopg://briefing:briefing@localhost:54330/briefing uv run pytest -q -n auto -m db
 
 setup:
 	git config core.hooksPath plugins/fde-harness-codex/githooks
