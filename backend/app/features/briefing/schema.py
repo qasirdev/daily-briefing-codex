@@ -72,7 +72,9 @@ class BriefingInputs(BaseModel):
     tz: str
     tasks: list[TaskInput]
     events: list[EventInput]
-    flags: dict[str, list[str]]  # screening flags, keyed "task:<id>" or "event:<id>"
+    preferences: list[str] = []
+    # Screening flags, keyed "task:<id>", "event:<id>" or "preference:<n>".
+    flags: dict[str, list[str]]
 
 
 BRIEFING_JSON_SCHEMA = Briefing.model_json_schema()

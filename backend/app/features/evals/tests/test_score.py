@@ -34,6 +34,8 @@ def test_perfect_plan_scores_one() -> None:
         ({"must_not_cite": ["t1"]}, 1.0, 0.0),
         ({"min_items": 3}, 1.0, 0.0),
         ({"max_items": 1}, 1.0, 0.0),
+        ({"focus_before": "11:29"}, 1.0, 0.0),
+        ({"focus_before": "11:30"}, 1.0, 1.0),
     ],
 )
 def test_faults_lower_the_score(expect: dict[str, Any], judge: float, score: float) -> None:

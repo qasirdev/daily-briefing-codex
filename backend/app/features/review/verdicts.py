@@ -15,9 +15,9 @@ ReviewRole = Literal["verifier", "critic", "adversary"]
 Judgement = Literal["ok", "bad", "unsure"]
 ROLES: tuple[ReviewRole, ...] = get_args(ReviewRole)
 REVIEW_PROMPTS: dict[ReviewRole, str] = {
-    "verifier": "verifier_v1",
-    "critic": "critic_v1",
-    "adversary": "adversary_v1",
+    "verifier": "verifier_v2",
+    "critic": "critic_v2",
+    "adversary": "adversary_v2",
 }
 
 WHOLE = "briefing"  # the entry that stands for the plan as a whole
@@ -58,9 +58,13 @@ def flagged_keys(briefing: Briefing, inputs: BriefingInputs) -> set[str]:
         for n, item in enumerate(briefing.items)
         if any(f"{source.kind}:{source.id}" in suspect for source in item.sources)
     }
-    return items | {
-        f"block:{n}" for n, b in enumerate(briefing.blocks) if f"task:{b.task_id}" in suspect
-    }
+    # Nothing cites a preference, and it can shape the whole plan.
+    whole = {WHOLE} if any(key.startswith("preference:") for key in suspect) else set()
+    return (
+        whole
+        | items
+        | {f"block:{n}" for n, b in enumerate(briefing.blocks) if f"task:{b.task_id}" in suspect}
+    )
 
 
 @cache

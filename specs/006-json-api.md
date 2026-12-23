@@ -22,6 +22,7 @@ The server behind the dashboard: sign in, read briefings and runs, and keep the 
 | `GET /api/runs?before=` | runs, newest first, 20 at a time |
 | `GET /api/runs/{id}` | one run with its steps |
 | `GET`, `POST /api/tasks`; `PATCH`, `DELETE /api/tasks/{id}` | the task list |
+| `GET`, `POST /api/preferences`; `DELETE /api/preferences/{id}` | standing wishes (spec 011) |
 
 ## Acceptance checks
 1. Every API route except sign-in answers 401 without a session. A test walks all routes, so a new one cannot be forgotten.

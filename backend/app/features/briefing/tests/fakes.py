@@ -191,6 +191,7 @@ def make_deps(
     *,
     reviewers: Sequence[LlmClient] | None = None,
     tasks: Tasks | None = None,
+    preferences: Sequence[str] = (),
     calendar: CalendarSource | None = None,
     store: MemoryStore | None = None,
     runs: MemoryRuns | None = None,
@@ -198,8 +199,13 @@ def make_deps(
     tracer: Tracer | None = None,
 ) -> GraphDeps:
     verifier, critic, adversary = reviewers or [FakeReviewer() for _ in range(3)]
+
+    async def load_preferences() -> list[str]:
+        return list(preferences)
+
     return GraphDeps(
         load_tasks=tasks or Tasks(),
+        load_preferences=load_preferences,
         calendar=calendar or FixtureCalendarSource([STANDUP]),
         agents={
             "planner": planner,
