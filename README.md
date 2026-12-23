@@ -4,6 +4,18 @@ A personal daily briefing built from your tasks and calendar, inside a **Codex-n
 
 > **Status: phase 3 of 4.** A planner agent writes a cited briefing, reviewer agents check it, and you read it in the browser. It can suggest actions, and none happens until you approve it. The last phase adds delivery, a one-command demo and signed releases.
 
+## Try it
+You need Docker. Nothing else: no account, no key.
+
+<!-- demo:start -->
+```bash
+make demo
+```
+Open http://localhost:8000 and sign in with the access token `demo-access-token-not-a-secret`.
+<!-- demo:end -->
+
+Three invented days are waiting. Today's briefing has suggested actions to approve and undo. Yesterday's is held, because an invitation asked for private data. The day before failed, and its run says why. The agents' replies are scripted; everything else is the real app. `make demo-down` removes it.
+
 ## The harness
 
 | Part | What it does |

@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const PORT = 8017;
+const running = process.env.DEMO_URL; // a demo that is already there, as in CI
 
 /** Drives the demo (specs/015-demo.md) through the built page. It starts fresh every time. */
 export default defineConfig({
@@ -11,15 +12,17 @@ export default defineConfig({
   timeout: 20_000,
   use: {
     ...devices["Desktop Chrome"],
-    baseURL: `http://localhost:${PORT}`,
+    baseURL: running ?? `http://localhost:${PORT}`,
     actionTimeout: 5_000,
     trace: "retain-on-failure",
   },
-  webServer: {
-    command: `uv run python -m backend.app.demo --port ${PORT}`,
-    cwd: "..",
-    url: `http://localhost:${PORT}/`,
-    reuseExistingServer: false,
-    timeout: 60_000,
-  },
+  webServer: running
+    ? undefined
+    : {
+        command: `uv run python -m backend.app.demo --port ${PORT}`,
+        cwd: "..",
+        url: `http://localhost:${PORT}/`,
+        reuseExistingServer: false,
+        timeout: 60_000,
+      },
 });

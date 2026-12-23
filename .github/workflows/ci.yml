@@ -40,46 +40,39 @@ jobs:
       - run: uv sync --locked
       - run: make check
 
-  # A real browser against the demo: invented data, no secrets (spec 015).
+  # A stranger's first five minutes: the README's demo command as written, then a real browser
+  # against what it started (spec 015). Invented data, no secrets.
   browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: briefing
-          POSTGRES_PASSWORD: briefing # only ever reachable inside this job
-          POSTGRES_DB: briefing
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U briefing"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 20
-    env:
-      DEMO_DB_SERVER: localhost:5432
-      NEXT_TELEMETRY_DISABLED: "1"
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false # nothing later needs the token (rule 12)
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Run the README's demo command
+        shell: bash
+        run: |
+          sed -n '/<!-- demo:start -->/,/<!-- demo:end -->/p' README.md \
+            | sed -n '/^```bash$/,/^```$/p' | grep -v '^```' > "$RUNNER_TEMP/demo.sh"
+          bash -euo pipefail "$RUNNER_TEMP/demo.sh"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.14.0
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: uv sync --locked
       - run: npm ci --no-audit --no-fund
-        working-directory: frontend
-      - run: npm run build
         working-directory: frontend
       - run: npx playwright install --with-deps --only-shell chromium
         working-directory: frontend
       - run: npm run browser
         working-directory: frontend
+        env:
+          DEMO_URL: http://localhost:8000
+      - name: Demo logs
+        if: failure()
+        run: docker compose -f deploy/demo/compose.yaml logs --no-color
+      - run: make demo-down
+        if: always()
 
   secrets:
     runs-on: ubuntu-latest

@@ -15,6 +15,8 @@ MANIFESTS = {
     "github-actions": [".github/workflows"],
     "uv": ["uv.lock"],
     "npm": ["package.json", "package-lock.json"],
+    "docker": ["Dockerfile"],
+    "docker-compose": ["compose.yaml"],
 }
 
 
