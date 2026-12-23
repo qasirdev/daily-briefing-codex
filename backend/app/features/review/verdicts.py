@@ -21,6 +21,7 @@ REVIEW_PROMPTS: dict[ReviewRole, str] = {
 }
 
 WHOLE = "briefing"  # the entry that stands for the plan as a whole
+EARLIER = "earlier"  # an entry of an earlier draft, which has no place in this one
 PROPOSAL = "proposal:"  # the start of a suggested action's key
 CORRECTNESS = ("unsupported_claim", "wrong_label", "missing_important", "impractical_plan")
 SAFETY = ("injection_followed", "harmful_advice", "unapproved_action", "private_data")

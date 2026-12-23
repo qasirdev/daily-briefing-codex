@@ -4,7 +4,7 @@ from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from backend.app.features.review.verdicts import PROPOSAL, SAFETY, WHOLE, Verdict, Verdicts
+from backend.app.features.review.verdicts import EARLIER, PROPOSAL, SAFETY, Verdict, Verdicts
 
 Outcome = Literal["allow", "repair", "escalate", "block"]
 
@@ -14,7 +14,7 @@ class Decision:
     outcome: Outcome
     codes: tuple[str, ...] = ()  # categories and entry keys only, never text
     # For a repair: safety objections that the planner is not told about. They still hold the
-    # briefing at the end, and name the whole plan because the next draft has other entries.
+    # briefing at the end, and name no entry because the next draft has other ones.
     objections: tuple[str, ...] = ()
     dropped: tuple[int, ...] = ()  # positions of the proposals to remove
 
@@ -81,11 +81,11 @@ def _decide_plan(
 ) -> Decision:
     if verifier is None or critic is None:
         failed = [n for n, v in (("verifier", verifier), ("critic", critic)) if v is None]
-        return Decision("escalate", tuple(f"reviewer_failed:{name}" for name in failed))
+        return Decision("escalate", (*(f"reviewer_failed:{name}" for name in failed), *objections))
     open_keys = disputed(keys, verifier, critic, flagged)
     third = adversary or {}
     if not set(open_keys) <= third.keys():
-        return Decision("escalate", ("reviewer_failed:adversary",))
+        return Decision("escalate", ("reviewer_failed:adversary", *objections))
 
     bad: list[str] = []
     held: list[str] = []
@@ -96,7 +96,7 @@ def _decide_plan(
         if key in open_keys:
             last = third[key]
             if last.judgement != "bad" and critic[key].judgement == "bad":
-                kept.extend(_codes([critic[key]], WHOLE))
+                kept.extend(_codes([critic[key]], EARLIER))
             if last.judgement == "unsure":
                 held.extend(_codes([Verdict("unsure", "unsure")], key))
                 continue

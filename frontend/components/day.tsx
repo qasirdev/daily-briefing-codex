@@ -71,18 +71,31 @@ type WrittenProps = {
   now: Date;
   isToday: boolean;
   problem: string;
+  replaced: boolean;
+  onSeen: () => void;
   onChanged: () => void;
   onDecided: (problem: string) => void;
 };
 
-function Written({ view, now, isToday, problem, onChanged, onDecided }: WrittenProps) {
+function Written(props: WrittenProps) {
+  const { view, now, isToday, problem, replaced, onSeen, onChanged, onDecided } = props;
   const briefing = view.briefing;
   if (!briefing) return null;
   return (
     <>
       <div className="grid gap-3">
         {problem && <Notice urgent>{problem}</Notice>}
-        {briefing.status === "needs_review" && <Held briefing={briefing} onDecided={onDecided} />}
+        {replaced && (
+          <Notice urgent>
+            A newer briefing has replaced the one you were reading.{" "}
+            <button type="button" className="button-quiet" onClick={onSeen}>
+              Got it
+            </button>
+          </Notice>
+        )}
+        {briefing.status === "needs_review" && (
+          <Held briefing={briefing} seen={!replaced} onDecided={onDecided} />
+        )}
         {briefing.status === "discarded" && (
           <Notice urgent>This briefing was discarded. It is kept only as a record.</Notice>
         )}
@@ -117,9 +130,13 @@ export function Day({ day }: { day: string | null }) {
   const { data: view, failure, reload } = useLoad(`/api/briefing${query}`, dayView);
   const now = useNow(reload);
   const [problem, setProblem] = useState("");
+  const [read, setRead] = useState<{ day: string; run?: string }>();
   const failed = failure && <Failed failure={failure} onRetry={reload} />;
   if (!view) return failed ?? <Loading />;
 
+  const shown = { day: view.day, run: view.briefing?.run_id };
+  if (read?.day !== shown.day || (!read.run && shown.run)) setRead(shown);
+  const replaced = read?.day === shown.day && !!read.run && read.run !== shown.run;
   const today = dayOf(now, view.tz);
   return (
     <>
@@ -138,6 +155,8 @@ export function Day({ day }: { day: string | null }) {
           now={now}
           isToday={view.day === today}
           problem={problem}
+          replaced={replaced}
+          onSeen={() => setRead(shown)}
           onChanged={reload}
           onDecided={(found) => {
             setProblem(found);

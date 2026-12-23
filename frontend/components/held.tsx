@@ -6,10 +6,15 @@ import type { Briefing } from "@/lib/schema";
 import { useSession } from "@/lib/session";
 import { concernText, failureText } from "@/lib/words";
 
-type Props = { briefing: Briefing; onDecided: (problem: string) => void };
+type Props = {
+  briefing: Briefing;
+  /** Whether the owner knows that this is the text on the page now. */
+  seen: boolean;
+  onDecided: (problem: string) => void;
+};
 
 /** Why the reviewers held this briefing, and the owner's decision about it. */
-export function Held({ briefing, onDecided }: Props) {
+export function Held({ briefing, seen, onDecided }: Props) {
   const { signedOut } = useSession();
   const [busy, setBusy] = useState(false);
 
@@ -37,19 +42,26 @@ export function Held({ briefing, onDecided }: Props) {
           <li key={`${concern.category}:${concern.entry}`}>{concernText(concern, briefing)}</li>
         ))}
       </ul>
-      <div className="mt-4 flex flex-wrap gap-3">
-        <button type="button" className="button" disabled={busy} onClick={() => decide("publish")}>
-          Publish
-        </button>
-        <button
-          type="button"
-          className="button-quiet"
-          disabled={busy}
-          onClick={() => decide("discard")}
-        >
-          Discard
-        </button>
-      </div>
+      {seen && (
+        <div className="mt-4 flex flex-wrap gap-3">
+          <button
+            type="button"
+            className="button"
+            disabled={busy}
+            onClick={() => decide("publish")}
+          >
+            Publish
+          </button>
+          <button
+            type="button"
+            className="button-quiet"
+            disabled={busy}
+            onClick={() => decide("discard")}
+          >
+            Discard
+          </button>
+        </div>
+      )}
     </section>
   );
 }

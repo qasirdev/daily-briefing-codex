@@ -79,6 +79,27 @@ test("an open page moves on to the new day by itself", async () => {
   expect(await screen.findByRole("heading", { name: "Wednesday 15 July" })).toBeVisible();
 });
 
+test("a newer briefing never takes the old one's place unnoticed", async () => {
+  const user = userEvent.setup();
+  const other = "0b6f6c1e-3d1f-4f5e-9a55-6d0f3c1b2a99";
+  let now: object = HELD;
+  const calls = serve({
+    [TODAY]: () => ({ body: { ...day, briefing: now } }),
+    [`POST /api/briefing/${other}/review`]: { status: 204 },
+  });
+  show(<Day day={null} />);
+  await screen.findByRole("button", { name: "Publish" });
+  comeBack();
+  expect(screen.queryByRole("alert")).toBeNull();
+  now = { ...HELD, run_id: other };
+  comeBack();
+  expect(await screen.findByRole("alert")).toHaveTextContent("A newer briefing has replaced");
+  expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Got it" }));
+  await user.click(await screen.findByRole("button", { name: "Publish" }));
+  expect(calls.some((call) => call.request === `POST /api/briefing/${other}/review`)).toBe(true);
+});
+
 test("a page that cannot refresh keeps what it showed, and says so", async () => {
   let reply: Reply = { body: day };
   serve({ [TODAY]: () => reply });
@@ -99,6 +120,7 @@ const HELD = {
     { category: "impractical_plan", entry: "block:0" },
     { category: "reviewer_failed", entry: "critic" },
     { category: "a_new_code", entry: "briefing" },
+    { category: "private_data", entry: "earlier" },
   ],
 };
 const DECIDE = `POST /api/briefing/${RUN}/review`;
@@ -113,6 +135,7 @@ test("a held briefing lists the concerns and marks what they are about", async (
     "Focus time for “Write report”: it may not work in practice.",
     "The safety reviewer did not finish, so nobody has checked that part.",
     "The whole plan: a reviewer raised another concern.",
+    "An earlier draft of this plan: it may show private details.",
   ]);
   const items = within(screen.getByRole("region", { name: "What matters" }));
   const [first, second] = items.getAllByRole("listitem");
@@ -212,6 +235,22 @@ test("an item is marked useful, and pressing again takes it back", async () => {
   await vi.waitFor(() => expect(button).toHaveAttribute("aria-pressed", "false"));
   const sent = calls.filter((call) => call.request === url).map((call) => call.body);
   expect(sent).toEqual([{ useful: true }, { useful: null }]);
+});
+
+test("a refused rating says why, also when the new briefing is empty", async () => {
+  const user = userEvent.setup();
+  let items: unknown[] = briefing.items;
+  serve({
+    [TODAY]: () => ({ body: { ...day, briefing: { ...briefing, items } } }),
+    [`PUT /api/briefing/${RUN}/items/0/feedback`]: () => {
+      items = [];
+      return { status: 404 };
+    },
+  });
+  show(<Day day={null} />);
+  await user.click(await screen.findByRole("button", { name: "Useful: Standup is at 09:30" }));
+  expect(await screen.findByText("Nothing needs your attention today.")).toBeVisible();
+  expect(screen.getByRole("alert")).toBeVisible();
 });
 
 test("a held briefing cannot be rated", async () => {

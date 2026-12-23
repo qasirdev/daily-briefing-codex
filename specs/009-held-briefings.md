@@ -17,6 +17,7 @@ When the reviewers hold a briefing, the owner sees it with their concerns, then 
 4. A run that has no held briefing, or whose text was replaced by a later run, answers 404.
 5. It needs a session and a matching `Origin`.
 6. The page lists the concerns, marks each item they are about, and offers both choices. After a decision it shows the new state.
+7. When a later run replaces the text on an open page, the page says so, and offers the choices only after the owner has confirmed that.
 
 ## Out of scope
 - Editing a held briefing. Run it again with `make run ARGS=--force` instead.
