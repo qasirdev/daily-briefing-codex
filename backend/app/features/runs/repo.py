@@ -56,6 +56,7 @@ class RunSummary:
     run_date: date
     status: str
     verdict: str | None
+    error_code: str | None
     cost_usd: Decimal
     llm_calls: int
     started_at: datetime
@@ -90,6 +91,20 @@ def _view(run: Run, steps: list[RunStep]) -> RunView:
             for s in steps
         ],
         last_confirmed_step=confirmed[-1] if confirmed else None,
+    )
+
+
+def _summary(run: Run) -> RunSummary:
+    return RunSummary(
+        id=run.id,
+        run_date=run.run_date,
+        status=run.status,
+        verdict=run.verdict,
+        error_code=run.error_code,
+        cost_usd=run.cost_usd,
+        llm_calls=run.llm_calls,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
     )
 
 
@@ -313,17 +328,8 @@ class RunStore:
         elif before is not None:
             query = query.where(Run.started_at < before)
         async with self._sessionmaker() as session:
-            result = await session.execute(query)
-            return [
-                RunSummary(
-                    r.id,
-                    r.run_date,
-                    r.status,
-                    r.verdict,
-                    r.cost_usd,
-                    r.llm_calls,
-                    r.started_at,
-                    r.finished_at,
-                )
-                for r in result.scalars()
-            ]
+            return [_summary(run) for run in await session.scalars(query)]
+
+    async def latest_for(self, run_date: date) -> RunSummary | None:
+        run = await self.find_run_for_day(run_date)
+        return None if run is None else _summary(run)

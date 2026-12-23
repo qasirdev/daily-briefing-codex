@@ -18,6 +18,7 @@ from backend.app.features.config.settings import Settings
 from backend.app.features.db.session import libpq_url
 from backend.app.features.llm.client import LlmError
 from backend.app.features.llm.fake import FakeLlm
+from backend.app.features.web.testing import web_settings
 
 EMPTY = '{"date": "2026-12-14", "items": [], "blocks": []}'
 RUN = ["run", "--date", "2026-12-14"]
@@ -218,6 +219,21 @@ def test_check_models_asks_each_configured_model_once(
     out = capsys.readouterr().out.splitlines()
     assert out[0] == "a: ok (0 in, 0 out, $0.01)"
     assert out[-1] == "judge: invalid_reply (0 in, 0 out, $0.01)"
+
+
+def test_serve_listens_on_this_computer_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    served: list[dict[str, Any]] = []
+    asked: list[Any] = []
+
+    def settings(**options: Any) -> Settings:
+        asked.append(options["resolve"])
+        return web_settings()
+
+    monkeypatch.setattr(cli, "load_settings", settings)
+    monkeypatch.setattr("uvicorn.run", lambda _, **options: served.append(options))
+    assert cli.main(["serve", "--port", "8123"]) == 0
+    assert served == [{"host": "127.0.0.1", "port": 8123, "access_log": False}]
+    assert set(asked[0]) == {"database_url", "app_access_token", "session_secret"}
 
 
 def test_langsmith_is_switched_off(monkeypatch: pytest.MonkeyPatch) -> None:
