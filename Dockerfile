@@ -2,7 +2,7 @@
 # Every base image is pinned by digest and was at least 14 days old when pinned (standing rule 9).
 
 # uv 0.13.13 (released 2026-12-04)
-FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 # Node 26.14.0 (pushed 2026-12-01)
 FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS page
